@@ -1,7 +1,5 @@
 # 1up_doom
 
-**English** | [日本語](README.ja.md)
-
 Play your own copy of DOOM on a small Arcade1Up cabinet: one stick, two buttons, a screen that stands upright, and a map that is always on below the picture.
 
 What is in here:

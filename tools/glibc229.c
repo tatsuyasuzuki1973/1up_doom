@@ -1,5 +1,5 @@
-/* 本体の glibc 2.29 には stat() の 本体が 無い（2.33 から）。昔の 入口 __xstat に つなぐ。
- * 32bit の struct stat（_FILE_OFFSET_BITS なし）で 作る こと。 */
+/* glibc 2.29 on the cabinet exports no stat(); that came with 2.33. Forward to
+ * the older __xstat. Build with the 32-bit struct stat (no _FILE_OFFSET_BITS). */
 #include <sys/stat.h>
 extern int __xstat(int, const char *, struct stat *);
 extern int __fxstat(int, int, struct stat *);
@@ -8,8 +8,9 @@ __attribute__((visibility("hidden"))) int stat(const char *p, struct stat *b) { 
 __attribute__((visibility("hidden"))) int fstat(int fd, struct stat *b) { return __fxstat(3, fd, b); }
 __attribute__((visibility("hidden"))) int lstat(const char *p, struct stat *b) { return __lxstat(3, p, b); }
 
-/* 2026-12-19 追加（MAME 2003-Plus 用）：64bit 版の stat と、新しい ヘッダが 呼ぶ C23 の 入口。
- * 本体の glibc 2.29 に ある 昔の 入口へ つなぐ。型は 中身を 触らないので void * で 受ける。 */
+/* The 64-bit stat calls and the C23 entry points that newer headers use, again
+ * forwarded to what glibc 2.29 has. The types are only passed through, so they
+ * are taken as void *. */
 #include <stdarg.h>
 #include <stdio.h>
 extern int __xstat64(int, const char *, void *);

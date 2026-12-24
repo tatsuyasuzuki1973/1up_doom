@@ -1,7 +1,5 @@
 # From the closed box to a running game
 
-**English** | [日本語](cabinet.ja.md)
-
 These are notes from one Arcade1Up PAC-MAN Partycade, **model 8223**. The goal is a cabinet that starts `menu/menu.sh` from a USB stick when you switch it on, and its own menu when there is no stick.
 
 > **This rewrites part of the cabinet's internal flash. It can leave the cabinet dead, and it is at your own risk.** Make the backup first and keep it. Do not use these addresses on another model.
