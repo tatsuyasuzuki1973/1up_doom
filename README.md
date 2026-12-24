@@ -1,58 +1,94 @@
 # 1up_doom
 
-Arcade1Up の小型筐体（レバー 1 本・2 ボタン）で、自分で買った DOOM を遊ぶためのビルド一式です。
-エンジンは [libretro-prboom](https://github.com/libretro/libretro-prboom) で、ここには**足した変更（パッチ）とビルド手順だけ**が入っています。
+**English** | [日本語](README.ja.md)
 
-*Build kit for playing your own copy of DOOM on a small Arcade1Up cabinet with one stick and two buttons. It holds a patch for libretro-prboom and a cross-build script. No game data is included.*
+Play your own copy of DOOM on a small Arcade1Up cabinet: one stick, two buttons, a screen that stands upright, and a map that is always on below the picture.
 
-## ゲームのデータは入っていません / No game data
+What is in here:
 
-DOOM の WAD（`DOOM.WAD`・`DOOM2.WAD` など）は販売中の製品で、ここでは配布しません。
-Steam などで買ったものを使ってください。Steam 版「DOOM + DOOM II」では、インストール先の `base` フォルダにあります。
+- a patch for [libretro-prboom](https://github.com/libretro/libretro-prboom) with a two-button layout and the map panel
+- `doomboot`, a small standalone loader that starts DOOM on the cabinet with no menu system around it
+- a build script that puts both together into a folder for a USB stick
+- [how to get from the closed box to a running game](docs/cabinet.md): cables, backup, the one change to the cabinet, and recovery
 
-## 足したもの / What the patch adds
+**No game data and no Arcade1Up firmware are included.** You need your own WAD files, and you prepare the cabinet from a backup of your own machine.
 
-どちらもコアの設定で、既定は `disabled` です。
+## Status
 
-### 2 ボタン操作 / Two-button layout — `prboom-two_buttons`
+| | |
+|---|---|
+| Cabinet | Arcade1Up PAC-MAN Partycade, **model 8223** (board GBX70-V01, Rockchip RK3032, 128 MB RAM). Other models are untested |
+| Starting programs from a USB stick at power-on | Works on the real cabinet |
+| DOOM and the loader | Tested on a PC only, in an emulated copy of the cabinet's system. **Speed, sound and feel on the real cabinet are not confirmed yet** |
 
-| 操作 / Input | ゲーム中 / In game | メニュー / Menu |
+## Quick start
+
+1. Prepare the cabinet once, so that it starts `menu/menu.sh` from a USB stick: [docs/cabinet.md](docs/cabinet.md).
+2. Build (below).
+3. Copy the `menu` folder from `build/usb` to the root of a FAT32 USB stick.
+4. Put your WADs in `menu/wad`. With the Steam version of "DOOM + DOOM II", they are in the `base` folder of the installation.
+5. Plug the stick into the cabinet through an OTG adapter and switch on.
+
+```
+USB stick
+└─ menu
+   ├─ menu.sh                 started by the cabinet
+   ├─ doomboot                the loader
+   ├─ prboom_libretro.so      the game engine
+   ├─ wad                     your WAD files
+   └─ save                    saved games
+```
+
+With one WAD the game starts straight away. With more you choose from a list. If something fails, the reason is written to `menu/doom-log.txt`.
+
+## Controls
+
+"1" is the left button and "2" the right one. "1P" and "2P" are the two small START GAME buttons.
+
+| Input | In the game | In menus |
 |---|---|---|
-| レバー上下 / Up, down | 前進・後退 / Move | 選ぶ / Select |
-| レバー左右 / Left, right | 向きを変える / Turn | 値を変える / Change |
-| ボタン 1 / Button 1 (B) | 撃つ / Fire | 決定 / Confirm |
-| ボタン 2 / Button 2 (A) | ドア・スイッチ / Use | 戻る・閉じる / Back |
-| ボタン 2 を押したまま左右 / Hold 2 + left, right | カニ歩き（ボタン 1 で撃てる） / Strafe, can fire | |
-| SELECT を短く / Tap SELECT | 次の武器 / Next weapon | |
-| SELECT を押したまま左右 / Hold SELECT + left, right | 前・次の武器 / Previous, next weapon | |
-| SELECT を押したまま上下 / Hold SELECT + up, down | 地図の拡大・縮小 / Zoom the map | |
-| START | メニュー / Menu | 閉じる / Close |
+| Up, down | Move | Choose |
+| Left, right | Turn | Change a value |
+| 1 | Fire | Confirm |
+| 2 | Open doors, use switches | Back, close |
+| Hold 2 + left, right | Strafe. You can fire at the same time | |
+| Tap 1P | Next weapon | |
+| Hold 1P + left, right | Previous, next weapon | |
+| Hold 1P + up, down | Zoom the map | |
+| 2P | Menu | Close |
+| 1P + 2P for 1.5 s, or 2P for 3 s | Leave the game | |
+| Volume switch | Volume | Volume |
 
-### 地図の同時表示 / Always-on map — `prboom-map_panel`
+Leaving takes you back to the list, or to the cabinet's own menu if there is only one WAD. Leaving from the list also goes to the cabinet's own menu.
 
-縦長の液晶の余りに、地図をずっと出します。自分が真ん中で、進む方向が上になるように回ります。
-映るのは元の地図と同じく、見た場所だけです。絵の高さは 1.7 倍になります（320×200 なら 320×340）。
+## The map
 
-*Adds a map below the picture that is always on. You stay in the middle and ahead is up. It shows only what you have seen, like the original automap.*
+The space below the picture always shows the map. You stay in the middle and ahead is up. It shows only what you have seen, like the original automap.
 
-## ビルド / Build
+## Build
 
-Linux か WSL で、`gcc-arm-linux-gnueabihf` と `git`、`make` を使います。
-対象は Cortex-A7（hard float）・glibc 2.29 です。`ROOTFS` には、自分の筐体から取り出したルートファイルシステムの場所を渡します。
+On Linux or WSL:
 
 ```sh
+sudo apt install git make gcc-arm-linux-gnueabihf libsdl2-dev
 ROOTFS=/path/to/rootfs ./build.sh
 ```
 
-できあがりは `build/prboom_libretro.so` です。libretro 対応のフロントエンドから、WAD を指定して起動します。
+`ROOTFS` is the unpacked root file system of your own cabinet; the programs are linked against its libraries (glibc 2.29, SDL 2.0.7). [docs/cabinet.md](docs/cabinet.md) shows how to get it. The result is in `build/usb`.
 
-`tests/host.c` は、決めたコマでボタンを押して画面を保存する小さな試験プログラムです。`tests/buttons.txt` が全ボタンの台本です。
+## Using only the engine
 
-## ライセンス / License
+`build/prboom_libretro.so` also works in other libretro front ends for the same kind of machine. The additions are off by default:
 
-GPL version 2 or later（[COPYING](COPYING)）。PrBoom と libretro-prboom の著作権は、それぞれの作者にあります。
+| Core option | What it does |
+|---|---|
+| `prboom-two_buttons` | The layout above. 1 = B, 2 = A, 1P = SELECT, 2P = START |
+| `prboom-map_panel` | The map panel. The picture grows from 320×200 to 320×340 |
 
-DOOM は id Software / ZeniMax Media の商標です。このリポジトリは各社と関係のない、個人の非公式なものです。
-Arcade1Up とも関係ありません。
+`tests/host.c` presses buttons at fixed frames and saves pictures; `tests/buttons.txt` is a script that goes through the buttons.
 
-*DOOM is a trademark of id Software / ZeniMax Media. This is an unofficial personal project, not affiliated with them or with Arcade1Up.*
+## License
+
+GPL version 2 or later, see [COPYING](COPYING). PrBoom and libretro-prboom belong to their authors.
+
+DOOM is a trademark of id Software / ZeniMax Media. This is an unofficial personal project, not affiliated with them or with Arcade1Up.
