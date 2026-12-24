@@ -76,6 +76,8 @@ It changes two things and nothing else:
 - in `/etc/init.d/S50ui`, `/usr/bin/game` becomes `/usr/bin/usb-boot.sh`
 - it adds [`/usr/bin/usb-boot.sh`](../cabinet/usb-boot.sh), which waits up to 20 seconds for a stick, runs `menu/menu.sh`, and then starts the stock menu
 
+The cabinet here runs a version of this script with extra logging. The simplified one in this repository has been checked on a PC, but its image has not been written to a cabinet yet.
+
 You get two files of the same length: `rootfs-usb.img`, and `rootfs-stock.img` to go back. The script prints their length in sectors.
 
 For building, unpack the stock one and use it as `ROOTFS`:

@@ -76,6 +76,8 @@ sudo cabinet/make-rootfs.sh dump1.img out
 - `/etc/init.d/S50ui` の `/usr/bin/game` を `/usr/bin/usb-boot.sh` にする
 - [`/usr/bin/usb-boot.sh`](../cabinet/usb-boot.sh) を足す。USB メモリを最大 20 秒待ち、`menu/menu.sh` を動かし、終わったら純正のメニューを起動します
 
+実機で動いているのは、このスクリプトに記録用の処理を足した版です。ここにある簡単にした版は PC で中身を確かめただけで、できたイメージはまだ実機に書いていません。
+
 長さが同じファイルが 2 つできます。`rootfs-usb.img` が書き込むもの、`rootfs-stock.img` が元に戻すためのものです。長さ（セクタ数）は画面に出ます。
 
 ビルドに使う `ROOTFS` は、純正のほうを展開して作ります。
