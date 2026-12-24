@@ -1,0 +1,441 @@
+diff --git a/libretro/libretro.c b/libretro/libretro.c
+index 558d672..6b9b588 100644
+--- a/libretro/libretro.c
++++ b/libretro/libretro.c
+@@ -70,6 +70,7 @@ static int hw_scale_option = 1;
+ #include "../src/p_tick.h"
+ #include "../src/z_zone.h"
+ #include "../src/d_link.h"
++#include "../src/am_map.h"
+ #include "libretro_link.h"
+ 
+ /* Don't include file_stream_transforms.h but instead
+@@ -182,6 +183,21 @@ retro_audio_sample_batch_t audio_batch_cb;
+ retro_audio_sample_batch_float_t audio_batch_cb_float = NULL;
+ int use_float_output = 0;
+ static retro_environment_t environ_cb;
++static bool two_buttons = false; /* prboom-two_buttons */
++
++/* prboom-map_panel: rows added under the picture for an always-on map, and
++ * the map units its width spans. */
++#define MAP_SPAN_MIN  768
++#define MAP_SPAN_MAX 8192
++static bool map_panel = false;
++static int  map_span  = 2048;
++
++static int map_panel_rows(void)
++{
++   if (!map_panel || HW_Renderer() != HW_R_SOFTWARE)
++      return 0;
++   return SCREENHEIGHT * 7 / 10;
++}
+ static retro_input_poll_t input_poll_cb;
+ static retro_input_state_t input_state_cb;
+ 
+@@ -1154,7 +1170,7 @@ void retro_get_system_av_info(struct retro_system_av_info *info)
+   }
+   info->timing.sample_rate    = (double)audio_sample_rate;
+   info->geometry.base_width   = SCREENWIDTH;
+-  info->geometry.base_height  = SCREENHEIGHT;
++  info->geometry.base_height  = SCREENHEIGHT + map_panel_rows();
+   /* Report the geometry we actually render, not the compile-time ceiling.
+    * Frontends size their video path from the cap and nothing else:
+    * RetroArch takes next_pow2(MAX(max_width, max_height)) / 256 as its GL
+@@ -1168,7 +1184,7 @@ void retro_get_system_av_info(struct retro_system_av_info *info)
+    * The aspect selector can widen SCREENWIDTH past this cap at runtime;
+    * I_ApplyAspectRatio renegotiates via SET_SYSTEM_AV_INFO when it does. */
+   info->geometry.max_width    = SCREENWIDTH;
+-  info->geometry.max_height   = SCREENHEIGHT;
++  info->geometry.max_height   = SCREENHEIGHT + map_panel_rows();
+   if (HW_Renderer() != HW_R_SOFTWARE)
+   {
+     /* a hardware frame is the software size times the scale */
+@@ -1178,7 +1194,7 @@ void retro_get_system_av_info(struct retro_system_av_info *info)
+     info->geometry.max_height  *= hw_scale_option;
+   }
+   advertised_max_width        = SCREENWIDTH;
+-  advertised_max_height       = SCREENHEIGHT;
++  advertised_max_height       = SCREENHEIGHT + map_panel_rows();
+   switch (render_aspect)
+   {
+     case 1:  info->geometry.aspect_ratio = 16.0 / 9.0;  break;
+@@ -1187,6 +1203,8 @@ void retro_get_system_av_info(struct retro_system_av_info *info)
+     case 4:  info->geometry.aspect_ratio = 64.0 / 27.0; break;
+     default: info->geometry.aspect_ratio = 4.0 / 3.0;   break;
+   }
++  info->geometry.aspect_ratio *= (float)SCREENHEIGHT
++                               / (float)(SCREENHEIGHT + map_panel_rows());
+ }
+ 
+ 
+@@ -2010,6 +2028,19 @@ static void update_variables(bool startup)
+          mouse_on = false;
+    }
+ 
++   if (!screen_buf) /* sizes the frame, so only before it is made */
++   {
++      var.key = "prboom-map_panel";
++      var.value = NULL;
++      if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value)
++         map_panel = !strcmp(var.value, "enabled");
++   }
++
++   var.key = "prboom-two_buttons";
++   var.value = NULL;
++   if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value)
++      two_buttons = !strcmp(var.value, "enabled");
++
+    var.key = "prboom-wall_decals";
+    var.value = NULL;
+    if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value)
+@@ -3151,7 +3182,8 @@ bool retro_load_game(const struct retro_game_info *info)
+     * settled.  Sizing this at MAX_SCREENWIDTH*MAX_SCREENHEIGHT instead
+     * would charge every session for a resolution it did not pick: 16MB
+     * at 32bpp to hold a 320x200 frame that needs 273KB. */
+-   screen_buf = (unsigned char*)calloc(1, SURFACE_PIXEL_DEPTH * I_MaxAspectWidth() * SCREENHEIGHT);
++   screen_buf = (unsigned char*)calloc(1, SURFACE_PIXEL_DEPTH * I_MaxAspectWidth()
++         * (SCREENHEIGHT + map_panel_rows()));
+    if (!screen_buf)
+       goto failed;
+ 
+@@ -4515,6 +4547,114 @@ static bool synthetic_pwm(int amplitude, int* modulation_state)
+    return true;
+ }
+ 
++/* Two-button cabinets (prboom-two_buttons).
++ *
++ * The frontend sends the first button as B and the second as A.  They and
++ * SELECT are turned into the classic gamepad layout's bits here, before the
++ * edge detection, so the rest of the input path is unchanged.
++ *
++ *   first                  fire
++ *   second                 use, and left/right strafe while it is held
++ *   SELECT, tapped         next weapon
++ *   SELECT + left/right    previous / next weapon
++ *   SELECT + up/down       zoom the map panel in / out
++ *   START                  menu
++ *   in the menu            first confirms, second goes back
++ *
++ * A tap acts on release, for TWOBTN_PULSE polls so that a tic sees it. */
++#define TWOBTN_TAP   15
++#define TWOBTN_PULSE  4
++#define JOYBIT(id) (1u << RETRO_DEVICE_ID_JOYPAD_##id)
++
++typedef struct
++{
++   unsigned age;    /* polls it has been down */
++   unsigned pulse;  /* polls left of the tap it made */
++   bool     used;   /* was held for something else: not a tap */
++} tap_button_t;
++
++/* Returns true while the button's tap is being sent */
++static bool tap_button(tap_button_t *b, bool down, bool use)
++{
++   if (down)
++   {
++      if (b->age <= TWOBTN_TAP)
++         b->age++;
++      if (use)
++         b->used = true;
++   }
++   else
++   {
++      if (b->age && b->age <= TWOBTN_TAP && !b->used)
++         b->pulse = TWOBTN_PULSE;
++      b->age  = 0;
++      b->used = false;
++   }
++   if (!b->pulse)
++      return false;
++   b->pulse--;
++   return true;
++}
++
++static int16_t two_button_layout(int16_t in)
++{
++   static tap_button_t select;
++   static bool wait_release = false;
++   const unsigned sides = JOYBIT(LEFT) | JOYBIT(RIGHT);
++   const unsigned stick = sides | JOYBIT(UP) | JOYBIT(DOWN);
++   unsigned raw = (uint16_t)in;
++   unsigned out = raw & (stick | JOYBIT(START));
++
++   if (menuactive)
++   {
++      /* what closes the menu must not also fire or open a door */
++      wait_release = true;
++      if (raw & JOYBIT(B))
++         out |= JOYBIT(A);
++      if (raw & JOYBIT(A))
++         out |= JOYBIT(B);
++      return (int16_t)out;
++   }
++   if (wait_release)
++   {
++      memset(&select, 0, sizeof(select));
++      if (raw & (JOYBIT(A) | JOYBIT(B) | JOYBIT(SELECT)))
++         return (int16_t)out;
++      wait_release = false;
++   }
++
++   if (raw & JOYBIT(B))
++      out |= JOYBIT(X);
++
++   /* the engine uses once per press, so holding it to strafe is harmless */
++   if (raw & JOYBIT(A))
++      out |= JOYBIT(A);
++   if (tap_button(&select, (raw & JOYBIT(SELECT)) != 0, (raw & stick) != 0))
++      out |= JOYBIT(R2);
++
++   if (raw & JOYBIT(SELECT))
++   {
++      out &= ~stick;
++      if (raw & JOYBIT(LEFT))
++         out |= JOYBIT(L2);
++      if (raw & JOYBIT(RIGHT))
++         out |= JOYBIT(R2);
++      if ((raw & JOYBIT(UP)) && map_span > MAP_SPAN_MIN)
++         map_span -= map_span / 40;
++      if ((raw & JOYBIT(DOWN)) && map_span < MAP_SPAN_MAX)
++         map_span += map_span / 40;
++   }
++   else if (raw & JOYBIT(A))
++   {
++      out &= ~sides;
++      if (raw & JOYBIT(LEFT))
++         out |= JOYBIT(L);
++      if (raw & JOYBIT(RIGHT))
++         out |= JOYBIT(R);
++   }
++   return (int16_t)out;
++}
++
+ static void process_gamepad_buttons(int16_t ret, unsigned num_buttons, action_lut_t action_lut[])
+ {
+    unsigned i;
+@@ -4703,6 +4843,8 @@ process_input(void)
+             extern dbool heretic, hexen;
+             gamepad_layout_t *gp = hexen   ? &gp_hexen_classic :
+                                    heretic ? &gp_heretic_classic : &gp_classic;
++            if (two_buttons)
++               ret = two_button_layout(ret);
+             process_gamepad_buttons(ret, gp->num_buttons, gp->action_lut);
+          }
+ 			break;
+@@ -5072,7 +5214,13 @@ void I_FinishUpdate (void)
+     * here, so it holds this frame the moment it is presented and
+     * a melt starting next frame needs no snapshot at all. */
+    wipe_src_valid = 1;
+-   video_cb(screen_buf, SCREENWIDTH, SCREENHEIGHT, SCREENPITCH);
++   if (map_panel_rows())
++   {
++      screens[0].data = screen_buf + SCREENPITCH * SCREENHEIGHT;
++      AM_DrawPanel(map_panel_rows(), map_span);
++      screens[0].data = screen_buf;
++   }
++   video_cb(screen_buf, SCREENWIDTH, SCREENHEIGHT + map_panel_rows(), SCREENPITCH);
+ }
+ 
+ void I_SetPalette(int pal) { }
+@@ -5187,7 +5335,7 @@ static void I_ApplyAspectRatio(void)
+           * driver reinit. */
+          struct retro_game_geometry geom;
+          geom.base_width   = SCREENWIDTH;
+-         geom.base_height  = SCREENHEIGHT;
++         geom.base_height  = SCREENHEIGHT + map_panel_rows();
+          geom.max_width    = advertised_max_width;
+          geom.max_height   = advertised_max_height;
+          switch (render_aspect)
+@@ -5224,7 +5372,8 @@ dbool   I_StartDisplay(void)
+    direct_fb_data  = NULL;
+    direct_fb_pitch = 0;
+ 
+-   if (in_retro_run && environ_cb && !hw_active)
++   /* the map panel needs its rows under the picture: use screen_buf */
++   if (in_retro_run && environ_cb && !hw_active && !map_panel_rows())
+    {
+       fb.data         = NULL;
+       fb.width        = SCREENWIDTH;
+diff --git a/libretro/libretro_core_options.h b/libretro/libretro_core_options.h
+index fce4e9e..e67c303 100644
+--- a/libretro/libretro_core_options.h
++++ b/libretro/libretro_core_options.h
+@@ -169,6 +169,34 @@ struct retro_core_option_v2_definition option_defs_us[] = {
+       },
+       "2x"
+    },
++   {
++      "prboom-map_panel",
++      "Map Panel Below The Game (Restart Required)",
++      NULL,
++      "Adds a map under the picture that is always on and turns with the player. For tall displays: the frame becomes 1.7 times as high. Software renderer only.",
++      NULL,
++      NULL,
++      {
++         { "disabled", NULL },
++         { "enabled",  NULL },
++         { NULL, NULL },
++      },
++      "disabled"
++   },
++   {
++      "prboom-two_buttons",
++      "Two-Button Layout",
++      NULL,
++      "For cabinets with a stick and two buttons. First button (B): fire. Second button (A): opens doors, and left and right strafe while it is held. SELECT: tapped, next weapon; held, left and right change weapon and up and down zoom the map panel. START: menu. Applies to the classic gamepad layout.",
++      NULL,
++      NULL,
++      {
++         { "disabled", NULL },
++         { "enabled",  NULL },
++         { NULL, NULL },
++      },
++      "disabled"
++   },
+    {
+       "prboom-mouse_on",
+       "Mouse Active When Using Gamepad",
+diff --git a/src/am_map.c b/src/am_map.c
+index f717baa..ec61595 100644
+--- a/src/am_map.c
++++ b/src/am_map.c
+@@ -103,7 +103,10 @@ int map_secret_after;
+ #define MTOF(x) (FixedMul((x),scale_mtof)>>16)
+ // translates between frame-buffer and map coordinates
+ #define CXMTOF(x)  (f_x + MTOF((x)-m_x))
+-#define CYMTOF(y)  (f_y + (f_h - MTOF((y)-m_y)))
++#define CYMTOF(y)  (f_y + (f_h - AM_YSCALE(MTOF((y)-m_y))))
++// The map panel is shown with tall pixels like the rest of a 320x200 frame;
++// a map that turns would look sheared, so its rows are squeezed to match.
++#define AM_YSCALE(v) (am_square ? (v) * 5 / 6 : (v))
+ 
+ typedef struct
+ {
+@@ -187,6 +190,9 @@ static int leveljuststarted = 1;       // kluge until AM_LevelInit() is called
+ 
+ enum automapmode_e automapmode; // Mode that the automap is in
+ 
++static dbool am_square = FALSE; // drawing the map panel, see AM_YSCALE
++static fixed_t am_arrow = 0;    // player arrow scale, 0 = life size
++
+ // location of window on screen
+ static int  f_x;
+ static int  f_y;
+@@ -1389,7 +1395,7 @@ static void AM_drawPlayers(void)
+       (
+         cheat_player_arrow,
+         NUMCHEATPLYRLINES,
+-        0,
++        am_arrow,
+         plr->mo->angle,
+         mapcolor_sngl,      //jff color
+         plr->mo->x >> FRACTOMAPBITS,//e6y
+@@ -1400,7 +1406,7 @@ static void AM_drawPlayers(void)
+       (
+         player_arrow,
+         NUMPLYRLINES,
+-        0,
++        am_arrow,
+         plr->mo->angle,
+         mapcolor_sngl,      //jff color
+         plr->mo->x >> FRACTOMAPBITS,//e6y
+@@ -1419,7 +1425,7 @@ static void AM_drawPlayers(void)
+       if (automapmode & am_rotate)
+         AM_rotate(&x, &y, ANG90-plr->mo->angle, plr->mo->x, plr->mo->y);
+ 
+-      AM_drawLineCharacter (player_arrow, NUMPLYRLINES, 0, p->mo->angle,
++      AM_drawLineCharacter (player_arrow, NUMPLYRLINES, am_arrow, p->mo->angle,
+           p->powers[pw_invisibility] ? 246 /* *close* to black */
+           : mapcolor_plyr[i], //jff 1/6/98 use default color
+           x, y);
+@@ -1632,3 +1638,57 @@ void AM_Drawer (void)
+ 
+   AM_drawMarks();
+ }
++
++/*
++ * AM_DrawPanel()
++ *
++ * Draws a second, always-on map into the top height rows of screens[0].
++ * The caller points screens[0] at the panel first.  The player stays in the
++ * middle and the map turns so that ahead is up.  The full-screen automap has
++ * its own window, zoom and mode, all of which are put back.
++ *
++ * Passed the panel height and the map units its width should span
++ * Returns nothing
++ */
++void AM_DrawPanel(int height, int span)
++{
++  const enum automapmode_e mode = automapmode;
++  const int     fx = f_x, fy = f_y, fw = f_w, fh = f_h;
++  const fixed_t mx = m_x, my = m_y, mx2 = m_x2, my2 = m_y2, mw = m_w, mh = m_h;
++  const fixed_t mtof = scale_mtof, ftom = scale_ftom;
++  player_t     *old_plr = plr;
++  player_t     *p = &players[displayplayer];
++
++  V_FillRect(0, 0, SCREENWIDTH, height, 0);
++
++  if (gamestate != GS_LEVEL || !p->mo)
++    return;
++
++  plr         = p;
++  am_square   = TRUE;
++  am_arrow    = FRACUNIT * 3 / 1024 * span / 2; // the same size at any zoom
++  automapmode = am_active | am_follow | am_rotate;
++  f_x = f_y   = 0;
++  f_w         = SCREENWIDTH;
++  f_h         = height;
++  scale_mtof  = (fixed_t)(((int64_t)SCREENWIDTH << (FRACBITS + FRACTOMAPBITS)) / span);
++  scale_ftom  = FixedDiv(FRACUNIT, scale_mtof);
++  m_w         = FTOM(f_w);
++  m_h         = FTOM(f_h * 6 / 5);
++  m_x         = (p->mo->x >> FRACTOMAPBITS) - m_w / 2;
++  m_y         = (p->mo->y >> FRACTOMAPBITS) - m_h / 2;
++  m_x2        = m_x + m_w;
++  m_y2        = m_y + m_h;
++
++  AM_drawWalls();
++  AM_drawPlayers();
++
++  automapmode = mode;
++  am_square   = FALSE;
++  am_arrow    = 0;
++  plr         = old_plr;
++  f_x = fx; f_y = fy; f_w = fw; f_h = fh;
++  m_x = mx; m_y = my; m_x2 = mx2; m_y2 = my2; m_w = mw; m_h = mh;
++  scale_mtof  = mtof;
++  scale_ftom  = ftom;
++}
+diff --git a/src/am_map.h b/src/am_map.h
+index 297bda9..e45bc70 100644
+--- a/src/am_map.h
++++ b/src/am_map.h
+@@ -54,6 +54,9 @@ void AM_Ticker (void);
+ // called instead of view drawer if automap active.
+ void AM_Drawer (void);
+ 
++// Draws the always-on map panel, see am_map.c
++void AM_DrawPanel(int height, int span);
++
+ // Called to force the automap to quit
+ // if the level is completed while it is up.
+ void AM_Stop (void);
+diff --git a/src/m_menu.c b/src/m_menu.c
+index 63c6a9f..cafd783 100644
+--- a/src/m_menu.c
++++ b/src/m_menu.c
+@@ -5787,6 +5787,14 @@ dbool M_Responder (event_t* ev) {
+     {
+       currentMenu->lastOn = itemOn;
+ 
++      // back from the first menu closes it: a cabinet has no escape key
++      if (!currentMenu->prevMenu)
++      {
++        M_ClearMenus();
++        S_StartSound(NULL,M_MenuSound(sfx_swtchx));
++        return TRUE;
++      }
++
+       // phares 3/30/98:
+       // add checks to see if you're in the extended help screens
+       // if so, stay with the same menu definition, but bump the

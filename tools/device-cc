@@ -1,0 +1,20 @@
+#!/bin/bash
+# C compiler wrapper for the cabinet: Cortex-A7, hard float, glibc 2.29.
+# Shared objects are linked against the cabinet's own libc so that no newer
+# symbol version is pulled in.  ROOTFS = the cabinet's root file system.
+: "${ROOTFS:?set ROOTFS to the unpacked root file system}"
+here=$(dirname "$(readlink -f "$0")")
+F=(-U_TIME_BITS -U_FILE_OFFSET_BITS -marm -mcpu=cortex-a7 -mtune=cortex-a7 -mfpu=neon-vfpv4 -mfloat-abi=hard -fomit-frame-pointer -fno-stack-protector -fvisibility=hidden)
+args=(); shared=0
+for a in "$@"; do
+  case "$a" in
+    -shared) shared=1; args+=("$a");;
+    -lm|-lrt|-lpthread) ;;
+    *) args+=("$a");;
+  esac
+done
+if [ "$shared" = 1 ]; then
+  exec arm-linux-gnueabihf-gcc "${F[@]}" "${args[@]}" "$here/glibc229.c" -nodefaultlibs -Wl,-rpath-link="$ROOTFS/lib" \
+    "$ROOTFS/lib/libc.so.6" "$ROOTFS/lib/libm.so.6" "$ROOTFS/lib/libpthread.so.0" "$ROOTFS/lib/librt.so.1" -lgcc
+fi
+exec arm-linux-gnueabihf-gcc "${F[@]}" "${args[@]}"

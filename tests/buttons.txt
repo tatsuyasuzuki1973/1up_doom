@@ -1,0 +1,39 @@
+# E1M1 from the title: menu, new game, then every control once
+60 70 start
+120 126 b
+160 166 b
+200 206 b
+240 246 b
+330 shot
+# turn right
+340 360 right
+362 shot
+380 400 left
+# strafe right while firing
+420 480 a
+425 470 right
+440 460 b
+419 shot
+475 shot
+# select tapped: next weapon
+520 524 select
+580 shot
+# select + left: previous weapon
+600 640 select
+610 614 left
+680 shot
+# select + down: zoom out
+700 780 select
+705 770 down
+785 shot
+# forward
+800 860 up
+865 shot
+# menu: first button goes in, second goes back and then closes
+900 906 start
+930 shot
+940 946 b
+960 shot
+970 976 a
+985 991 a
+1005 shot

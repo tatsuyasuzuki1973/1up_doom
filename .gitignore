@@ -1,0 +1,8 @@
+wad/
+*.wad
+*.WAD
+build/
+shots/
+*.so
+*.o
+engine/
