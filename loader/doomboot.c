@@ -13,6 +13,12 @@
  *   DOOM_INPUT   input device (default: the one called uart-keys)
  *   DOOM_SHOT    prefix; saves the screen as BMP every DOOM_EVERY frames
  *
+ * A menu system that starts doomboot can add its own status line below the
+ * picture: build with -DSTATUS_LINE='"file"', where the file has
+ *   bool status_on(void)               false: behave as if standalone
+ *   void status_line(double fps)       draws; fps is the full speed
+ * With it on, the volume keys are left to the menu system.
+ *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #define _LARGEFILE64_SOURCE
 #include <dirent.h>
@@ -88,10 +94,11 @@ static void read_volume(void)
 }
 
 /* The same steps the stock software takes, so its volume stays in step */
+static bool status_on(void);
 static void change_volume(int by)
 {
    char cmd[160];
-   if (access(VOLUME_FILE, W_OK))
+   if (status_on() || access(VOLUME_FILE, W_OK))
       return;
    volume += by;
    volume = volume < 0 ? 0 : volume > 15 ? 15 : volume;
@@ -192,6 +199,14 @@ static void text(const char *s, int x, int y, int size)
    }
 }
 
+#ifdef STATUS_LINE
+#include STATUS_LINE
+#else
+static bool status_on(void) { return false; }
+static void status_line(double fps) { (void)fps; }
+#endif
+static double full_speed = 60.0;
+
 static void present(void)
 {
    static unsigned frame;
@@ -199,6 +214,8 @@ static void present(void)
    int every = getenv("DOOM_EVERY") ? atoi(getenv("DOOM_EVERY")) : 60;
    int i;
 
+   if (status_on())
+      status_line(full_speed);
    if (volume_shown && SDL_GetTicks() - volume_shown < 1500)
       for (i = 0; i < 15; i++)
       {
@@ -282,7 +299,7 @@ static char *pick_wad(const char *dir, bool *none)
          at = (at + n - 1) % n;
       if (pressed[K_DOWN])
          at = (at + 1) % n;
-      if (pressed[K_1] || pressed[K_START])
+      if (pressed[K_1])   /* not 2P: 1P + 2P leaves */
          break;
       clear();
       for (i = 0; i < n; i++)
@@ -442,6 +459,7 @@ static int play(void *core, const char *wad)
    p_retro_get_system_av_info(&av);
    aspect = av.geometry.aspect_ratio > 0 ? av.geometry.aspect_ratio : 4.0f / 3.0f;
    rate   = (unsigned)av.timing.sample_rate;
+   full_speed = av.timing.fps > 1 ? av.timing.fps : 60.0;
    fprintf(stderr, "%ux%u, %.2f frames/s, %u Hz\n", av.geometry.base_width, av.geometry.base_height, av.timing.fps, rate);
 
    memset(&want, 0, sizeof want);

@@ -18,7 +18,7 @@ arm-linux-gnueabihf-strip -o "$W/prboom_libretro.so" prboom_libretro.so
 # the standalone loader
 L="$ROOTFS/lib"
 arm-linux-gnueabihf-gcc -O2 -Wall -U_TIME_BITS -U_FILE_OFFSET_BITS -marm -mcpu=cortex-a7 -mfpu=neon-vfpv4 -mfloat-abi=hard \
-  -fno-stack-protector -fno-pie -no-pie -nostartfiles -nodefaultlibs -DSDL_DISABLE_IMMINTRIN_H -DSDL_DISABLE_MMINTRIN_H -DSDL_DISABLE_XMMINTRIN_H -DSDL_DISABLE_EMMINTRIN_H -DSDL_DISABLE_PMMINTRIN_H -Ilibretro/libretro-common/include ${SDL_CFLAGS:--idirafter /usr/include -idirafter /usr/include/x86_64-linux-gnu} \
+  $LOADER_FLAGS -fno-stack-protector -fno-pie -no-pie -nostartfiles -nodefaultlibs -DSDL_DISABLE_IMMINTRIN_H -DSDL_DISABLE_MMINTRIN_H -DSDL_DISABLE_XMMINTRIN_H -DSDL_DISABLE_EMMINTRIN_H -DSDL_DISABLE_PMMINTRIN_H -Ilibretro/libretro-common/include ${SDL_CFLAGS:--idirafter /usr/include -idirafter /usr/include/x86_64-linux-gnu} \
   -o "$W/doomboot" "$here/loader/start.S" "$here/loader/doomboot.c" "$here/tools/glibc229.c" \
   -Wl,--as-needed -Wl,-rpath-link="$L:$ROOTFS/usr/lib" -Wl,--allow-shlib-undefined \
   "$L/libc.so.6" "$L/libdl.so.2" "$ROOTFS/usr/lib/libSDL2-2.0.so.0" -lgcc
