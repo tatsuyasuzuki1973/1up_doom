@@ -15,6 +15,8 @@ These are notes from one Arcade1Up PAC-MAN Partycade, **model 8223**. The goal i
 | System | Linux 4.4.194, glibc 2.29, SDL 2.0.7 with KMSDRM |
 | Buttons | input device `uart-keys` |
 
+![The board in its open box, with the rear switch on the left](img/02-box-open.jpg)
+
 The board has a DC jack, the ribbon cable from the stick and buttons, the two-wire cable of the rear power switch, and **one micro-USB port next to the DC jack**. That port does both jobs: it connects to a PC for writing, and it takes the USB stick for playing. Not at the same time.
 
 Flash layout, in 512-byte sectors (LBA):
@@ -40,6 +42,8 @@ Flash layout, in 512-byte sectors (LBA):
 1. Unplug the DC power.
 2. Set the rear switch to OFF.
 3. Connect the PC straight to the micro-USB port, **without the OTG adapter**. With the adapter in between, the cabinet does not show up.
+
+<img src="img/04-rear-switch.jpg" width="380" alt="The rear switch"> <img src="img/06-pc-cable.jpg" width="440" alt="The PC cable next to the DC plug">
 
 The screen stays dark. Windows shows a device with `VID_2207&PID_301A`. Check it, then load the USB loader:
 

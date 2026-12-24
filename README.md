@@ -2,6 +2,8 @@
 
 Play your own copy of DOOM on a small Arcade1Up cabinet: one stick, two buttons, a screen that stands upright, and a map that is always on below the picture.
 
+**[Take the tour](https://tatsuyasuzuki1973.github.io/1up_doom/)**: the controls, the board and the setup in pictures.
+
 What is in here:
 
 - a patch for [libretro-prboom](https://github.com/libretro/libretro-prboom) with a two-button layout and the map panel
