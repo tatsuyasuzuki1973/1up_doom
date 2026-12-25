@@ -13,13 +13,12 @@
  *   DOOM_INPUT   input device (default: the one called uart-keys)
  *   DOOM_SHOT    prefix; saves the screen as BMP every DOOM_EVERY frames
  *
- * How the picture gets to the screen, for comparing:
+ * How the picture gets to the screen; each can be turned off to compare:
  *   DOOM_VSYNC=0   set the mode for every frame, as SDL 2.0.7 does by default,
  *                  instead of queueing page flips
  *   DOOM_565=0     let SDL turn the 16-bit picture into 32 bits
  *   DOOM_TEX=1     one texture instead of three in turn (2 also works)
- *   DOOM_THREAD=1  draw on a thread of its own, so that the game never waits
- *                  for the panel; not tried on a cabinet yet
+ *   DOOM_THREAD=0  draw on the game's thread; the game then waits for the panel
  *   DOOM_PROF=1    on leaving, print where the time of a frame went, how many
  *                  frames the display really switched to, and what failed
  *
@@ -888,7 +887,7 @@ int main(int argc, char **argv)
    SDL_LogSetAllPriority(SDL_LOG_PRIORITY_WARN);   /* SDL has a line for every cabinet button */
    direct565 = setting("DOOM_565", 0, 1, 1);
    tex_count = setting("DOOM_TEX", 1, 3, 3);
-   threaded  = setting("DOOM_THREAD", 0, 1, 0);
+   threaded  = setting("DOOM_THREAD", 0, 1, 1);
    profiling = setting("DOOM_PROF", 0, 1, 0);
    SDL_SetHint(SDL_HINT_RENDER_VSYNC, setting("DOOM_VSYNC", 0, 1, 1) ? "1" : "0");
    if (SDL_Init(SDL_INIT_VIDEO)
