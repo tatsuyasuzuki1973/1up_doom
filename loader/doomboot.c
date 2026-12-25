@@ -19,6 +19,8 @@
  *   DOOM_565=0     let SDL turn the 16-bit picture into 32 bits
  *   DOOM_TEX=1     one texture instead of three in turn (2 also works)
  *   DOOM_THREAD=0  draw on the game's thread; the game then waits for the panel
+ *   DOOM_RES=320   320x200 as in the original, instead of 384x288, whose pixels
+ *                  the panel shows at exactly twice their size
  *   DOOM_MAPHALF=0 draw the map every frame instead of every other one
  *   DOOM_PROF=1    on leaving, print where the time of a frame went, how many
  *                  frames the display really switched to, and what failed
@@ -54,8 +56,10 @@
 static const char *options[][2] = {
    { "prboom-two_buttons", "enabled" },
    { "prboom-turn_speed",  "150" },
+   { "prboom-resolution",  "384x288" },     /* DOOM_RES=320 */
    { "prboom-map_panel",   "enabled" },
    { "prboom-map_half_rate", "enabled" },   /* DOOM_MAPHALF=0 */
+   { "prboom-profile",     "disabled" },    /* DOOM_PROF=1 */
    { "prboom-mmap_wads",   "enabled" },   /* 128 MB of RAM: page the WAD in */
    { NULL, NULL }
 };
@@ -383,7 +387,8 @@ static void clear(void)
 static const struct { const char *file, *title; } titles[] = {
    { "doom.wad", "DOOM" }, { "doom2.wad", "DOOM 2" }, { "tnt.wad", "TNT EVILUTION" },
    { "plutonia.wad", "PLUTONIA" }, { "doom1.wad", "DOOM SHAREWARE" },
-   { "freedoom1.wad", "FREEDOOM 1" }, { "freedoom2.wad", "FREEDOOM 2" } };
+   { "freedoom1.wad", "FREEDOOM 1" }, { "freedoom2.wad", "FREEDOOM 2" },
+   { "doomdemo.lmp", "DOOM FULL DEMO" } };
 
 static int by_title(const void *a, const void *b) { return strcasecmp(*(char *const *)a, *(char *const *)b); }
 
@@ -398,7 +403,8 @@ static const char *title_of(const char *file)
    return plain;
 }
 
-/* The WAD to play, or NULL: *none tells an empty folder from a player leaving */
+/* The WAD to play, or a recorded demo (.lmp, name of at most 8 letters: the core
+ * plays it over and over with the WAD beside it), or NULL: *none tells an empty folder from a player leaving */
 static char *pick_wad(const char *dir, bool *none)
 {
    static char *wads[MAX_WADS], path[1024];
@@ -408,7 +414,8 @@ static char *pick_wad(const char *dir, bool *none)
    while (d && n < MAX_WADS && (e = readdir64(d)))
    {
       size_t l = strlen(e->d_name);
-      if (l > 4 && e->d_name[0] != '.' && !strcasecmp(e->d_name + l - 4, ".wad"))
+      if (l > 4 && e->d_name[0] != '.' && (!strcasecmp(e->d_name + l - 4, ".wad")
+               || !strcasecmp(e->d_name + l - 4, ".lmp")))
          wads[n++] = strdup(e->d_name);
    }
    if (d)
@@ -461,12 +468,13 @@ static char *pick_wad(const char *dir, bool *none)
 /* ---- the core's side ---- */
 static void core_log(enum retro_log_level level, const char *f, ...)
 {
+   char line[512];
    va_list a;
-   if (level < RETRO_LOG_WARN)
-      return;
    va_start(a, f);
-   vfprintf(stderr, f, a);
+   vsnprintf(line, sizeof line, f, a);
    va_end(a);
+   if (level >= RETRO_LOG_WARN || !strncmp(line, "Demo:", 5))
+      fputs(line, stderr);
 }
 
 static bool core_env(unsigned cmd, void *data)
@@ -873,6 +881,14 @@ static int setting(const char *name, int low, int high, int normal)
    return n < low || n > high ? normal : n;
 }
 
+static void set_option(const char *key, const char *value)
+{
+   int i;
+   for (i = 0; options[i][0]; i++)
+      if (!strcmp(options[i][0], key))
+         options[i][1] = value;
+}
+
 int main(int argc, char **argv)
 {
    void *core;
@@ -892,12 +908,11 @@ int main(int argc, char **argv)
    threaded  = setting("DOOM_THREAD", 0, 1, 1);
    profiling = setting("DOOM_PROF", 0, 1, 0);
    if (!setting("DOOM_MAPHALF", 0, 1, 1))
-   {
-      int i;
-      for (i = 0; options[i][0]; i++)
-         if (!strcmp(options[i][0], "prboom-map_half_rate"))
-            options[i][1] = "disabled";
-   }
+      set_option("prboom-map_half_rate", "disabled");
+   if (setting("DOOM_RES", 320, 384, 384) < 384)
+      set_option("prboom-resolution", "320x200");
+   if (profiling)
+      set_option("prboom-profile", "enabled");
    SDL_SetHint(SDL_HINT_RENDER_VSYNC, setting("DOOM_VSYNC", 0, 1, 1) ? "1" : "0");
    if (SDL_Init(SDL_INIT_VIDEO)
          || !(win = SDL_CreateWindow("DOOM", 0, 0, 1024, 768, SDL_WINDOW_FULLSCREEN_DESKTOP))

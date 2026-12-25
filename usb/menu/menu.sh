@@ -17,7 +17,7 @@ while :; do
   9) break;;                            # left from the picker: stock menu
   *) cp $log "$M/doom-log.txt"; fails=$((fails + 1)); [ $fails -ge 3 ] && break; sleep 1;;
  esac
- # with a single WAD there is no picker to go back to
- [ $rc = 0 ] && [ "$(ls "$M/wad" | grep -ic '\.wad$')" -le 1 ] && break
+ # with a single WAD and no demo there is no picker to go back to
+ [ $rc = 0 ] && [ "$(ls "$M/wad" | grep -icE '\.(wad|lmp)$')" -le 1 ] && break
 done
 sync

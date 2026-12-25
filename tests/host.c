@@ -5,6 +5,7 @@
  *
  * SCRIPT lines:  FROM TO BUTTON    hold BUTTON for frames FROM..TO-1
  *                FRAME shot        save that frame
+ * HOST_LOG=1 shows what the core has to say.
  * Options come from the environment as OPT="key=value;key=value". */
 #include <stdio.h>
 #include <stdlib.h>
@@ -20,7 +21,7 @@ static char opt[1024], val[128];
 static const char *savedir, *prefix;
 
 static void logger(enum retro_log_level l, const char *f, ...)
-{ va_list a; if (l < RETRO_LOG_WARN) return; va_start(a, f); vfprintf(stderr, f, a); va_end(a); }
+{ va_list a; if (l < (getenv("HOST_LOG") ? RETRO_LOG_INFO : RETRO_LOG_WARN)) return; va_start(a, f); vfprintf(stderr, f, a); va_end(a); }
 
 static bool env(unsigned cmd, void *d)
 {

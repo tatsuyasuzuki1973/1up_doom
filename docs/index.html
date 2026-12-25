@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>1up_doom: DOOM on a two-button Arcade1Up cabinet</title>
-<meta name="description" content="Play your own copy of DOOM on a small Arcade1Up cabinet, with one stick, two buttons and an always-on map.">
+<title>1up_doom: DOOM on the Arcade1Up PAC-MAN Partycade (model 8223)</title>
+<meta name="description" content="Play your own copy of DOOM on the Arcade1Up PAC-MAN Partycade (model 8223), with one stick, two buttons and an always-on map.">
 <style>
 :root{--bg:#0c0a09;--panel:#171311;--wall:#cf7470;--step:#f2b58d;--text:#f3ebe4;--dim:#b5a79c;--line:#3a302b;--paper:#ddd5ca;--ink:#1b1613;--inkdim:#5b4f47;--red:#a3241b}
 *{box-sizing:border-box}
@@ -103,7 +103,7 @@ footer{border-top:1px solid var(--line);color:var(--dim);font-size:14px;padding-
  <div>
   <h1><svg class="pix" id="pix" role="img" aria-label="1UP DOOM"></svg></h1>
   <p class="lead">DOOM with one stick and two buttons. The map never goes away.</p>
-  <p class="sub">A modification for running your own copy of DOOM on a small Arcade1Up cabinet. The lower part of its upright screen shows a map that turns with you.</p>
+  <p class="sub">A modification for running your own copy of DOOM on the Arcade1Up <span style="white-space:nowrap">PAC-MAN</span> Partycade (model 8223). The lower part of its upright screen shows a map that turns with you.</p>
   <a class="cta" href="#steps">How to set it up</a>
   <a href="https://github.com/tatsuyasuzuki1973/1up_doom">See the source</a>
  </div>
@@ -142,7 +142,7 @@ footer{border-top:1px solid var(--line);color:var(--dim);font-size:14px;padding-
 
 <section id="steps"><div class="wrap">
  <h2>Open the box, plug in, play</h2>
- <p class="warn"><b>This rewrites part of the cabinet's internal flash.</b> It can leave the cabinet dead and is at your own risk. For model 8223 only.</p>
+ <p class="warn"><b>This rewrites part of the cabinet's internal flash.</b> It can leave the cabinet dead and is at your own risk. For model 8223 only: other Arcade1Up models can have different boards inside.</p>
  <ol class="steps" id="list"></ol>
  <p class="more"><a class="cta" href="https://github.com/tatsuyasuzuki1973/1up_doom/blob/main/docs/cabinet.md">The full guide, with every command</a></p>
 </div></section>
@@ -151,9 +151,10 @@ footer{border-top:1px solid var(--line);color:var(--dim);font-size:14px;padding-
  <h2>Where it stands</h2>
  <table>
   <tr><td>Start programs from a USB stick</td><td class="ok">Works on the cabinet</td></tr>
-  <tr><td>DOOM with the map, about 56 frames a second</td><td class="ok">Works on the cabinet</td></tr>
+  <tr><td>DOOM with the map at 384×288, every pixel exactly doubled, about 56 frames a second</td><td class="ok">Works on the cabinet</td></tr>
   <tr><td>Vertical Screen menu: status bar at the top, middle or bottom, map and floor on or off</td><td class="ok">Works on the cabinet</td></tr>
-  <tr><td>Standalone folder, without a menu around it</td><td class="ok">Works on the cabinet</td></tr>
+  <tr><td>Standalone folder, without a menu around it (previous version, 320×200)</td><td class="ok">Works on the cabinet</td></tr>
+  <tr><td>Recorded demos, played over and over</td><td class="yet">Works on a PC, not confirmed on the cabinet</td></tr>
   <tr><td>The whole path, from the setup guide to the game</td><td class="yet">Not yet</td></tr>
  </table>
 </div></section>
