@@ -20,7 +20,7 @@ What is in here:
 | Cabinet | Arcade1Up PAC-MAN Partycade, **model 8223** (board GBX70-V01, Rockchip RK3032, 128 MB RAM). Other models are untested |
 | Starting programs from a USB stick at power-on | Works on the real cabinet |
 | DOOM and the loader | Run on the real cabinet, started from a homemade menu: about 56 frames/s on average, on a panel that shows about 59 |
-| The standalone folder below | Tested on a PC only, in an emulated copy of the cabinet's system. **Not started on the real cabinet yet** |
+| The standalone folder below | Run on the real cabinet with four WADs, from the list into a game and out again: 56.5 frames/s on average. **Not tried yet:** starting it on a cabinet prepared with this guide, a single WAD, and going back to the cabinet's own menu |
 
 ## Quick start
 
