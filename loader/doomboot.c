@@ -19,6 +19,7 @@
  *   DOOM_565=0     let SDL turn the 16-bit picture into 32 bits
  *   DOOM_TEX=1     one texture instead of three in turn (2 also works)
  *   DOOM_THREAD=0  draw on the game's thread; the game then waits for the panel
+ *   DOOM_MAPHALF=0 draw the map every frame instead of every other one
  *   DOOM_PROF=1    on leaving, print where the time of a frame went, how many
  *                  frames the display really switched to, and what failed
  *
@@ -54,6 +55,7 @@ static const char *options[][2] = {
    { "prboom-two_buttons", "enabled" },
    { "prboom-turn_speed",  "150" },
    { "prboom-map_panel",   "enabled" },
+   { "prboom-map_half_rate", "enabled" },   /* DOOM_MAPHALF=0 */
    { "prboom-mmap_wads",   "enabled" },   /* 128 MB of RAM: page the WAD in */
    { NULL, NULL }
 };
@@ -889,6 +891,13 @@ int main(int argc, char **argv)
    tex_count = setting("DOOM_TEX", 1, 3, 3);
    threaded  = setting("DOOM_THREAD", 0, 1, 1);
    profiling = setting("DOOM_PROF", 0, 1, 0);
+   if (!setting("DOOM_MAPHALF", 0, 1, 1))
+   {
+      int i;
+      for (i = 0; options[i][0]; i++)
+         if (!strcmp(options[i][0], "prboom-map_half_rate"))
+            options[i][1] = "disabled";
+   }
    SDL_SetHint(SDL_HINT_RENDER_VSYNC, setting("DOOM_VSYNC", 0, 1, 1) ? "1" : "0");
    if (SDL_Init(SDL_INIT_VIDEO)
          || !(win = SDL_CreateWindow("DOOM", 0, 0, 1024, 768, SDL_WINDOW_FULLSCREEN_DESKTOP))

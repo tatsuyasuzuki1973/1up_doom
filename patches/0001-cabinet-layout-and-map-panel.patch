@@ -1,5 +1,5 @@
 diff --git a/libretro/libretro.c b/libretro/libretro.c
-index 558d672..48ee46c 100644
+index 558d672..2f78208 100644
 --- a/libretro/libretro.c
 +++ b/libretro/libretro.c
 @@ -70,6 +70,7 @@ static int hw_scale_option = 1;
@@ -10,7 +10,7 @@ index 558d672..48ee46c 100644
  #include "libretro_link.h"
  
  /* Don't include file_stream_transforms.h but instead
-@@ -182,6 +183,22 @@ retro_audio_sample_batch_t audio_batch_cb;
+@@ -182,6 +183,25 @@ retro_audio_sample_batch_t audio_batch_cb;
  retro_audio_sample_batch_float_t audio_batch_cb_float = NULL;
  int use_float_output = 0;
  static retro_environment_t environ_cb;
@@ -23,6 +23,9 @@ index 558d672..48ee46c 100644
 +#define MAP_SPAN_MAX 8192
 +static bool map_panel = false;
 +static int  map_span  = 2048;
++static bool map_half_rate = false; /* prboom-map_half_rate */
++extern int vs_hud, vs_map;       /* m_menu.c */
++extern dbool vs_panel, M_SetupShown(void);
 +
 +static int map_panel_rows(void)
 +{
@@ -33,7 +36,7 @@ index 558d672..48ee46c 100644
  static retro_input_poll_t input_poll_cb;
  static retro_input_state_t input_state_cb;
  
-@@ -1154,7 +1171,7 @@ void retro_get_system_av_info(struct retro_system_av_info *info)
+@@ -1154,7 +1174,7 @@ void retro_get_system_av_info(struct retro_system_av_info *info)
    }
    info->timing.sample_rate    = (double)audio_sample_rate;
    info->geometry.base_width   = SCREENWIDTH;
@@ -42,7 +45,7 @@ index 558d672..48ee46c 100644
    /* Report the geometry we actually render, not the compile-time ceiling.
     * Frontends size their video path from the cap and nothing else:
     * RetroArch takes next_pow2(MAX(max_width, max_height)) / 256 as its GL
-@@ -1168,7 +1185,7 @@ void retro_get_system_av_info(struct retro_system_av_info *info)
+@@ -1168,7 +1188,7 @@ void retro_get_system_av_info(struct retro_system_av_info *info)
     * The aspect selector can widen SCREENWIDTH past this cap at runtime;
     * I_ApplyAspectRatio renegotiates via SET_SYSTEM_AV_INFO when it does. */
    info->geometry.max_width    = SCREENWIDTH;
@@ -51,7 +54,7 @@ index 558d672..48ee46c 100644
    if (HW_Renderer() != HW_R_SOFTWARE)
    {
      /* a hardware frame is the software size times the scale */
-@@ -1178,7 +1195,7 @@ void retro_get_system_av_info(struct retro_system_av_info *info)
+@@ -1178,7 +1198,7 @@ void retro_get_system_av_info(struct retro_system_av_info *info)
      info->geometry.max_height  *= hw_scale_option;
    }
    advertised_max_width        = SCREENWIDTH;
@@ -60,7 +63,7 @@ index 558d672..48ee46c 100644
    switch (render_aspect)
    {
      case 1:  info->geometry.aspect_ratio = 16.0 / 9.0;  break;
-@@ -1187,6 +1204,8 @@ void retro_get_system_av_info(struct retro_system_av_info *info)
+@@ -1187,6 +1207,8 @@ void retro_get_system_av_info(struct retro_system_av_info *info)
      case 4:  info->geometry.aspect_ratio = 64.0 / 27.0; break;
      default: info->geometry.aspect_ratio = 4.0 / 3.0;   break;
    }
@@ -69,7 +72,7 @@ index 558d672..48ee46c 100644
  }
  
  
-@@ -2010,6 +2029,32 @@ static void update_variables(bool startup)
+@@ -2010,6 +2032,37 @@ static void update_variables(bool startup)
           mouse_on = false;
     }
  
@@ -78,8 +81,13 @@ index 558d672..48ee46c 100644
 +      var.key = "prboom-map_panel";
 +      var.value = NULL;
 +      if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value)
-+         map_panel = !strcmp(var.value, "enabled");
++         vs_panel = map_panel = !strcmp(var.value, "enabled");
 +   }
++
++   var.key = "prboom-map_half_rate";
++   var.value = NULL;
++   if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value)
++      map_half_rate = !strcmp(var.value, "enabled");
 +
 +   var.key = "prboom-two_buttons";
 +   var.value = NULL;
@@ -102,7 +110,7 @@ index 558d672..48ee46c 100644
     var.key = "prboom-wall_decals";
     var.value = NULL;
     if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value)
-@@ -3151,7 +3196,8 @@ bool retro_load_game(const struct retro_game_info *info)
+@@ -3151,7 +3204,8 @@ bool retro_load_game(const struct retro_game_info *info)
      * settled.  Sizing this at MAX_SCREENWIDTH*MAX_SCREENHEIGHT instead
      * would charge every session for a resolution it did not pick: 16MB
      * at 32bpp to hold a 320x200 frame that needs 273KB. */
@@ -112,7 +120,7 @@ index 558d672..48ee46c 100644
     if (!screen_buf)
        goto failed;
  
-@@ -4515,6 +4561,115 @@ static bool synthetic_pwm(int amplitude, int* modulation_state)
+@@ -4515,6 +4569,115 @@ static bool synthetic_pwm(int amplitude, int* modulation_state)
     return true;
  }
  
@@ -228,7 +236,7 @@ index 558d672..48ee46c 100644
  static void process_gamepad_buttons(int16_t ret, unsigned num_buttons, action_lut_t action_lut[])
  {
     unsigned i;
-@@ -4703,6 +4858,8 @@ process_input(void)
+@@ -4703,6 +4866,8 @@ process_input(void)
              extern dbool heretic, hexen;
              gamepad_layout_t *gp = hexen   ? &gp_hexen_classic :
                                     heretic ? &gp_heretic_classic : &gp_classic;
@@ -237,22 +245,76 @@ index 558d672..48ee46c 100644
              process_gamepad_buttons(ret, gp->num_buttons, gp->action_lut);
           }
  			break;
-@@ -5072,7 +5229,13 @@ void I_FinishUpdate (void)
+@@ -4981,6 +5146,39 @@ dbool I_WipeSourceValid(void)
+    return wipe_src_valid ? true : false;
+ }
+ 
++/* The frame with the status bar above the view or below the map panel.  A
++ * copy: the next frame draws only what changed of the bar in screen_buf. */
++static const unsigned char *move_status_bar(int map)
++{
++   static unsigned char *order;
++   static size_t have;
++   const size_t p = SCREENPITCH;
++   const size_t bar = p * (SCREENHEIGHT - viewheight), view = p * viewheight;
++   const size_t panel = p * map, need = bar + view + panel;
++
++   if (have < need)
++   {
++      free(order);
++      order = (unsigned char *)malloc(need);
++      have  = order ? need : 0;
++   }
++   if (!order)
++      return NULL;
++   if (vs_hud == 0)
++   {
++      memcpy(order, screen_buf + view, bar);
++      memcpy(order + bar, screen_buf, view);
++      memcpy(order + bar + view, screen_buf + view + bar, panel);
++   }
++   else
++   {
++      memcpy(order, screen_buf, view);
++      memcpy(order + view, screen_buf + view + bar, panel);
++      memcpy(order + view + panel, screen_buf + view, bar);
++   }
++   return order;
++}
++
+ void I_FinishUpdate (void)
+ {
+    /* The refresh callback belongs to retro_run.  Startup advances
+@@ -5072,7 +5270,27 @@ void I_FinishUpdate (void)
      * here, so it holds this frame the moment it is presented and
      * a melt starting next frame needs no snapshot at all. */
     wipe_src_valid = 1;
 -   video_cb(screen_buf, SCREENWIDTH, SCREENHEIGHT, SCREENPITCH);
 +   if (map_panel_rows())
 +   {
++      static unsigned odd;
 +      screens[0].data = screen_buf + SCREENPITCH * SCREENHEIGHT;
-+      AM_DrawPanel(map_panel_rows(), map_span);
++      if (!vs_map)
++         memset(screens[0].data, 0, SCREENPITCH * map_panel_rows());
++      else if (!map_half_rate || (++odd & 1))
++         AM_DrawPanel(map_panel_rows(), map_span);
 +      screens[0].data = screen_buf;
++      if (vs_hud != 1 && !raven && gamestate == GS_LEVEL
++            && viewheight < SCREENHEIGHT && !M_SetupShown())
++      {
++         const unsigned char *out = move_status_bar(map_panel_rows());
++         if (out)
++         {
++            video_cb(out, SCREENWIDTH, SCREENHEIGHT + map_panel_rows(), SCREENPITCH);
++            return;
++         }
++      }
 +   }
 +   video_cb(screen_buf, SCREENWIDTH, SCREENHEIGHT + map_panel_rows(), SCREENPITCH);
  }
  
  void I_SetPalette(int pal) { }
-@@ -5187,7 +5350,7 @@ static void I_ApplyAspectRatio(void)
+@@ -5187,7 +5405,7 @@ static void I_ApplyAspectRatio(void)
            * driver reinit. */
           struct retro_game_geometry geom;
           geom.base_width   = SCREENWIDTH;
@@ -261,7 +323,7 @@ index 558d672..48ee46c 100644
           geom.max_width    = advertised_max_width;
           geom.max_height   = advertised_max_height;
           switch (render_aspect)
-@@ -5224,7 +5387,8 @@ dbool   I_StartDisplay(void)
+@@ -5224,7 +5442,8 @@ dbool   I_StartDisplay(void)
     direct_fb_data  = NULL;
     direct_fb_pitch = 0;
  
@@ -272,10 +334,10 @@ index 558d672..48ee46c 100644
        fb.data         = NULL;
        fb.width        = SCREENWIDTH;
 diff --git a/libretro/libretro_core_options.h b/libretro/libretro_core_options.h
-index fce4e9e..2fc3fe1 100644
+index fce4e9e..eb12562 100644
 --- a/libretro/libretro_core_options.h
 +++ b/libretro/libretro_core_options.h
-@@ -169,6 +169,52 @@ struct retro_core_option_v2_definition option_defs_us[] = {
+@@ -169,6 +169,66 @@ struct retro_core_option_v2_definition option_defs_us[] = {
        },
        "2x"
     },
@@ -284,6 +346,20 @@ index fce4e9e..2fc3fe1 100644
 +      "Map Panel Below The Game (Restart Required)",
 +      NULL,
 +      "Adds a map under the picture that is always on and turns with the player. For tall displays: the frame becomes 1.7 times as high. Software renderer only.",
++      NULL,
++      NULL,
++      {
++         { "disabled", NULL },
++         { "enabled",  NULL },
++         { NULL, NULL },
++      },
++      "disabled"
++   },
++   {
++      "prboom-map_half_rate",
++      "Map Panel At Half Rate",
++      NULL,
++      "Draws the map panel only every other frame, for slow machines.",
 +      NULL,
 +      NULL,
 +      {
@@ -329,7 +405,7 @@ index fce4e9e..2fc3fe1 100644
        "prboom-mouse_on",
        "Mouse Active When Using Gamepad",
 diff --git a/src/am_map.c b/src/am_map.c
-index f717baa..ec61595 100644
+index f717baa..9777120 100644
 --- a/src/am_map.c
 +++ b/src/am_map.c
 @@ -103,7 +103,10 @@ int map_secret_after;
@@ -381,10 +457,158 @@ index f717baa..ec61595 100644
            p->powers[pw_invisibility] ? 246 /* *close* to black */
            : mapcolor_plyr[i], //jff 1/6/98 use default color
            x, y);
-@@ -1632,3 +1638,57 @@ void AM_Drawer (void)
+@@ -1632,3 +1638,207 @@ void AM_Drawer (void)
  
    AM_drawMarks();
  }
++
++/* ---- floor of the map panel ---------------------------------------------
++ * Which sector lies where is worked out once per level, on a grid; the panel
++ * then walks the grid row by row along the turned map. */
++#include "r_data.h"
++#include "w_wad.h"
++#include "v_video.h"
++extern unsigned char *sector_seen;            /* r_bsp.c */
++extern int            sector_seen_count;
++extern int            vs_floor;               /* m_menu.c */
++static short *cells;
++static int    cell_w, cell_h, cell_shift;     /* cell size = 1 << cell_shift units */
++static int    cell_x, cell_y;
++
++static int by_x(const void *a, const void *b)
++{
++  const int *p = a, *q = b;
++  return p[0] < q[0] ? -1 : p[0] > q[0];
++}
++
++static void AM_BuildFloor(void)
++{
++  int i, y, x0 = 32767, y0 = 32767, x1 = -32768, y1 = -32768;
++  int (*hit)[2] = malloc(sizeof(*hit) * (numlines + 1));
++  free(cells); free(sector_seen);
++  sector_seen = calloc(1, numsectors);
++  sector_seen_count = sector_seen ? numsectors : 0;
++  for (i = 0; i < numlines; i++)
++  {
++    const line_t *l = &lines[i];
++    int k;
++    for (k = 0; k < 2; k++)
++    {
++      int x = (k ? l->v2 : l->v1)->x >> FRACBITS, yy = (k ? l->v2 : l->v1)->y >> FRACBITS;
++      if (x < x0) x0 = x;
++      if (x > x1) x1 = x;
++      if (yy < y0) y0 = yy;
++      if (yy > y1) y1 = yy;
++    }
++    if (sector_seen && (l->flags & ML_MAPPED) && l->frontsector)
++      sector_seen[l->frontsector - sectors] = 1;
++  }
++  for (cell_shift = 3; ((x1 - x0) >> cell_shift) >= 640 || ((y1 - y0) >> cell_shift) >= 640; cell_shift++)
++    ;
++  cell_x = x0; cell_y = y0;
++  cell_w = ((x1 - x0) >> cell_shift) + 1;
++  cell_h = ((y1 - y0) >> cell_shift) + 1;
++  cells  = malloc(cell_w * cell_h * sizeof *cells);
++  if (!hit)
++  {
++    free(cells);
++    cells = NULL;
++  }
++  if (cells)
++    for (y = 0; y < cell_h; y++)
++    {
++      const double wy = y0 + ((y + 0.5) * (1 << cell_shift)) + 0.013;
++      short *row = cells + y * cell_w;
++      int n = 0, x = 0, sec = -1;
++      for (i = 0; i < numlines; i++)
++      {
++        const line_t *l = &lines[i];
++        const double ay = l->v1->y / 65536.0, by = l->v2->y / 65536.0;
++        const sector_t *east;
++        if ((ay > wy) == (by > wy))
++          continue;
++        east = by > ay ? l->frontsector : l->backsector;
++        hit[n][0] = (int)((l->v1->x / 65536.0 + (wy - ay) * (l->v2->x / 65536.0 - l->v1->x / 65536.0) / (by - ay) - x0)
++                    * 16 / (1 << cell_shift));
++        hit[n++][1] = east ? (int)(east - sectors) : -1;
++      }
++      qsort(hit, n, sizeof *hit, by_x);
++      for (i = 0; i < n; i++)
++      {
++        const int to = (hit[i][0] + 8) >> 4;
++        for (; x < to && x < cell_w; x++)
++          row[x] = sec;
++        sec = hit[i][1];
++      }
++      for (; x < cell_w; x++)
++        row[x] = -1;
++    }
++  free(hit);
++}
++
++#define ROCK_BAND 13
++
++/* The flats as seen from straight above, turned with the map and lit like
++ * their sectors.  Only what the player has seen. */
++static void AM_DrawFloor(int height, int span)
++{
++  static const sector_t *of;                  /* the level the grid is of */
++  static int of_map, of_ep, of_time, of_lines;
++  const mobj_t *mo = plr->mo;
++  const fixed_t ca = finecosine[mo->angle >> ANGLETOFINESHIFT], sa = finesine[mo->angle >> ANGLETOFINESHIFT];
++  /* 16.16 map units from one pixel to the next */
++  const fixed_t step = (fixed_t)(((int64_t)span << FRACBITS) / SCREENWIDTH);
++  const fixed_t rx = FixedMul(step, sa), ry = -FixedMul(step, ca);       /* right */
++  const fixed_t dx = -FixedMul(step, ca) / 5 * 6, dy = -FixedMul(step, sa) / 5 * 6;  /* down */
++  const uint8_t *rock = NULL, *rock_cm = colormaps[0] + 256 * ROCK_BAND;
++  int y, lump;
++  if (of != sectors || of_map != gamemap || of_ep != gameepisode || of_lines != numlines || leveltime < of_time)
++    AM_BuildFloor();
++  of = sectors; of_map = gamemap; of_ep = gameepisode; of_lines = numlines; of_time = leveltime;
++  if (!cells || !sector_seen)
++    return;
++  /* solid ground around the rooms: dark, so that it is not taken for floor */
++  lump = (W_CheckNumForName)("MFLR8_4", ns_flats);
++  if (lump >= 0)
++  {
++    rock = W_CacheLumpNum(lump);
++    W_UnlockLumpNum(lump);
++  }
++  for (y = 0; y < height; y++)
++  {
++    uint16_t *out = (uint16_t *)(screens[0].data + y * SCREENPITCH);
++    fixed_t wx = mo->x + dx * (y - height / 2) - rx * (SCREENWIDTH / 2);
++    fixed_t wy = mo->y + dy * (y - height / 2) - ry * (SCREENWIDTH / 2);
++    int x, last = -2;
++    const uint8_t *src = NULL, *cm = NULL;
++    fixed_t ox = 0, oy = 0;
++    for (x = 0; x < SCREENWIDTH; x++, wx += rx, wy += ry)
++    {
++      const unsigned cx = (unsigned)((wx >> FRACBITS) - cell_x) >> cell_shift;
++      const unsigned cy = (unsigned)((wy >> FRACBITS) - cell_y) >> cell_shift;
++      const int s = cx < (unsigned)cell_w && cy < (unsigned)cell_h ? cells[cy * cell_w + cx] : -1;
++      if (s != last)
++      {
++        last = s;
++        src  = rock;                          /* outside, or not seen yet */
++        cm   = rock_cm;
++        ox   = oy = 0;
++        if (s >= 0 && sector_seen[s] && sectors[s].floorpic != skyflatnum
++            && !R_IsSyntheticFlat(sectors[s].floorpic))
++        {
++          int band = (sectors[s].lightlevel > 208 ? 2 : 2 + (208 - sectors[s].lightlevel) / 9);
++          src = W_CacheLumpNum(firstflat + flattranslation[sectors[s].floorpic]);
++          W_UnlockLumpNum(firstflat + flattranslation[sectors[s].floorpic]);
++          ox  = sectors[s].floor_xoffs;
++          oy  = sectors[s].floor_yoffs;
++          cm  = colormaps[0] + 256 * (band > 22 ? 22 : band);
++        }
++      }
++      if (src)
++        out[x] = VID_PAL16(cm[src[(((oy - wy) >> 10) & 0xfc0) | (((wx + ox) >> 16) & 63)]], VID_COLORWEIGHTMASK);
++    }
++  }
++}
 +
 +/*
 + * AM_DrawPanel()
@@ -427,6 +651,8 @@ index f717baa..ec61595 100644
 +  m_x2        = m_x + m_w;
 +  m_y2        = m_y + m_h;
 +
++  if (vs_floor)
++    AM_DrawFloor(height, span);
 +  AM_drawWalls();
 +  AM_drawPlayers();
 +
@@ -475,10 +701,164 @@ index 279f6d9..d5714e8 100644
  
  //
 diff --git a/src/m_menu.c b/src/m_menu.c
-index 63c6a9f..cafd783 100644
+index 63c6a9f..acdc029 100644
 --- a/src/m_menu.c
 +++ b/src/m_menu.c
-@@ -5787,6 +5787,14 @@ dbool M_Responder (event_t* ev) {
+@@ -375,6 +375,38 @@ void M_LinkPlay(int choice);
+ 
+ // main_e provides numerical values for which Big Font screen you're on
+ 
++/* VERTICAL SCREEN: what goes where when the frame has a map panel
++ * (prboom-map_panel).  Kept in the config file. */
++int   vs_hud   = 1;       /* status bar: 0 top, 1 under the view, 2 bottom */
++int   vs_map   = 1;
++int   vs_floor = 1;       /* the map shows the floors */
++dbool vs_panel = FALSE;   /* there is a panel; set by libretro.c */
++static dbool vs_changed = FALSE;
++static void M_VScreen(int choice);
++/* The menu font exists only as whole words, so new words are made of letters
++ * cut out of the pictures of others: columns from..to-1, or a gap. */
++typedef struct { const char *lump; short from, to; } cut_t;
++static void M_DrawCuts(int x, int y, const cut_t *c);
++#define VS_TITLE_W 187
++static const cut_t cut_title[] = {
++  {"M_SFXVOL",50,65}, {"M_SFXVOL",120,133}, {"M_SCRNSZ",29,43}, {"M_OPTION",31,42},
++  {"M_OPTION",42,47}, {"M_SCRNSZ",16,29}, {"M_DISP",58,72}, {"M_DETAIL",159,169},
++  {NULL,0,7}, {"M_SCRNSZ",0,84}, {NULL,-1,0}
++};
++static const cut_t cut_hud[]   = {
++  {"M_HURT",0,16}, {"M_ULTRA",0,16}, {"M_DISP",0,15}, {NULL,-1,0}
++};
++static const cut_t cut_map[]   = {
++  {"M_MESSG",0,16}, {"M_DISP",58,72}, {"M_OPTION",17,31}, {NULL,-1,0}
++};
++static const cut_t cut_floor[] = {
++  {"M_MESSG",0,16}, {"M_DISP",58,72}, {"M_OPTION",17,31}, {NULL,0,7},
++  {"M_MSGOFF",16,27}, {"M_DETAIL",159,169}, {"M_OPTION",47,62}, {"M_OPTION",47,62},
++  {"M_SCRNSZ",29,43}, {NULL,-1,0}
++};
++static const cut_t cut_mid[]   = {
++  {"M_SFXVOL",105,120}, {"M_OPTION",42,47}, {"M_RDTHIS",43,57}, {NULL,-1,0}
++};
+ enum
+ {
+   newgame = 0,
+@@ -396,7 +428,7 @@ enum
+ 
+ /* MainMenu as it is before M_Init fits it to the game.  The last slot is
+  * room for the Link Play entry. */
+-static const menuitem_t MainMenuStock[main_end + 1] =
++static const menuitem_t MainMenuStock[main_end + 2] =
+ {
+   {1,"M_NGAME", M_NewGame, 'n', "New Game"},
+   {1,"M_OPTION",M_Options, 'o', "Options"},
+@@ -408,7 +440,7 @@ static const menuitem_t MainMenuStock[main_end + 1] =
+   {1,"M_LINKPL",M_LinkPlay,'k', "Link Play"}
+ };
+ 
+-menuitem_t MainMenu[main_end + 1];
++menuitem_t MainMenu[main_end + 2];
+ 
+ menu_t MainDef =
+ {
+@@ -420,6 +452,96 @@ menu_t MainDef =
+   0               // last menu item the user was on
+ };
+ 
++/* y is the top of a 15-row picture; smaller ones stand on the same line */
++static void M_DrawCuts(int x, int y, const cut_t *c)
++{
++  for (; c->from >= 0; c++)
++  {
++    const uint8_t *p, *post;
++    int lump, i, k, top;
++
++    if (!c->lump)
++    {
++      x += c->to;
++      continue;
++    }
++    if ((lump = (W_CheckNumForName)(c->lump, ns_global)) < 0)
++      return;
++    p   = W_CacheLumpNum(lump);
++    top = 15 - (p[2] | p[3] << 8);
++    if (top < 0)
++      top = 0;
++    for (i = c->from; i < c->to && i < (p[0] | p[1] << 8); i++, x++)
++      for (post = p + (p[8 + 4*i] | p[9 + 4*i] << 8 | p[10 + 4*i] << 16); *post != 255; post += post[1] + 4)
++        for (k = 0; k < post[1]; k++)
++        {
++          const int row = y + top + post[0] + k;
++          const int x0 = x * SCREENWIDTH / 320, x1 = (x + 1) * SCREENWIDTH / 320;
++          const int y0 = row * SCREENHEIGHT / 200, y1 = (row + 1) * SCREENHEIGHT / 200;
++          V_FillRect(x0, y0, x1 - x0, y1 - y0, post[3 + k]);
++        }
++    W_UnlockLumpNum(lump);
++  }
++}
++
++static void M_VsChanged(void)
++{
++  vs_changed = TRUE;
++  S_StartSound(NULL, sfx_stnmov);
++}
++
++static void M_VsHud(int choice)
++{
++  vs_hud = (vs_hud + (choice ? 1 : 2)) % 3;
++  M_VsChanged();
++}
++
++static void M_VsMap(int choice)
++{
++  vs_map = !vs_map;
++  M_VsChanged();
++}
++
++static void M_VsFloor(int choice)
++{
++  vs_floor = !vs_floor;
++  M_VsChanged();
++}
++
++static void M_DrawVScreen(void);
++static menuitem_t VsMenu[] =
++{
++  {2,"",M_VsHud,  'h',NULL},
++  {2,"",M_VsMap,  'm',NULL},
++  {2,"",M_VsFloor,'f',NULL}
++};
++
++static menu_t VsDef = { 3, &MainDef, VsMenu, M_DrawVScreen, 70, 64, 0 };
++
++static void M_DrawVScreen(void)
++{
++  const int v = VsDef.x + 125;
++  M_DrawCuts(160 - VS_TITLE_W / 2, 30, cut_title);
++  M_DrawCuts(VsDef.x, VsDef.y, cut_hud);
++  M_DrawCuts(VsDef.x, VsDef.y + 16, cut_map);
++  M_DrawCuts(VsDef.x, VsDef.y + 32, cut_floor);
++  if (vs_hud == 1) M_DrawCuts(v, VsDef.y, cut_mid);
++  else V_DrawNamePatch(v, VsDef.y + 3, 0, vs_hud ? "M_GDLOW" : "M_GDHIGH", CR_DEFAULT, VPT_STRETCH);
++  V_DrawNamePatch(v, VsDef.y + 19, 0, vs_map ? "M_MSGON" : "M_MSGOFF", CR_DEFAULT, VPT_STRETCH);
++  V_DrawNamePatch(v, VsDef.y + 35, 0, vs_floor ? "M_MSGON" : "M_MSGOFF", CR_DEFAULT, VPT_STRETCH);
++}
++
++static void M_VScreen(int choice)
++{
++  M_SetupNextMenu(&VsDef);
++}
++
++/* seven items above the status bar only fit a little closer together */
++static int M_LineHeight(void)
++{
++  return currentMenu == &MainDef && MainDef.numitems > 6 ? 15 : LINEHEIGHT;
++}
++
+ //
+ // M_DrawMainMenu
+ //
+@@ -5787,6 +5909,14 @@ dbool M_Responder (event_t* ev) {
      {
        currentMenu->lastOn = itemOn;
  
@@ -493,3 +873,124 @@ index 63c6a9f..cafd783 100644
        // phares 3/30/98:
        // add checks to see if you're in the extended help screens
        // if so, stay with the same menu definition, but bump the
+@@ -6021,7 +6151,7 @@ void M_Drawer (void)
+       if (currentMenu->menuitems[i].name[0])
+         V_DrawNamePatch(x,y,0,currentMenu->menuitems[i].name,
+             CR_DEFAULT, VPT_STRETCH);
+-      y += LINEHEIGHT;
++      y += M_LineHeight();
+     }
+   else
+     for (i = 0; i < max; i++)
+@@ -6034,9 +6164,12 @@ void M_Drawer (void)
+         else
+           M_WriteText(x, y+8-(M_StringHeight(alttext)/2), alttext, CR_DEFAULT);
+       }
+-      y += LINEHEIGHT;
++      y += M_LineHeight();
+     }
+ 
++  if (currentMenu == &MainDef && vs_panel && MainMenu[2].routine == M_VScreen)
++    M_DrawCuts(x, currentMenu->y + 2 * M_LineHeight(), cut_title);
++
+   // DRAW SKULL
+ 
+   // CPhipps - patch drawing updated
+@@ -6048,11 +6181,11 @@ void M_Drawer (void)
+     {
+       const char *selName = whichSkull ? "M_SLCTR1" : "M_SLCTR2";
+       if (W_CheckNumForName(selName) >= 0)
+-        V_DrawNamePatch(x - 28, currentMenu->y - 1 + itemOn*LINEHEIGHT, 0,
++        V_DrawNamePatch(x - 28, currentMenu->y - 1 + itemOn*M_LineHeight(), 0,
+             selName, CR_DEFAULT, VPT_STRETCH);
+     }
+   else if (W_CheckNumForName(skullName[whichSkull]) >= 0)
+-    V_DrawNamePatch(x + SKULLXOFF, currentMenu->y - 5 + itemOn*LINEHEIGHT,0,
++    V_DrawNamePatch(x + SKULLXOFF, currentMenu->y - 5 + itemOn*M_LineHeight(),0,
+         skullName[whichSkull], CR_DEFAULT, VPT_STRETCH);
+       }
+ }
+@@ -6067,6 +6200,11 @@ void M_ClearMenus (void)
+   menuactive = mnact_inactive;
+   print_warning_about_changes = 0;     // killough 8/15/98
+   default_verify = 0;                  // killough 10/98
++  if (vs_changed)                      // a cabinet is just switched off
++  {
++    vs_changed = FALSE;
++    M_SaveDefaults();
++  }
+ 
+   // Have to call this here to ensure that any changes to the
+   // gamma correction level are applied immediately...
+@@ -6463,6 +6601,15 @@ void M_Init(void)
+     default:
+       break;
+     }
++  // the new entry goes under Options
++  if (vs_panel && !raven && (W_CheckNumForName)("M_SCRNSZ", ns_global) >= 0)
++  {
++    memmove(MainMenu + 3, MainMenu + 2, (MainDef.numitems - 2) * sizeof *MainMenu);
++    MainMenu[2].status = 1; MainMenu[2].name[0] = 0; MainMenu[2].routine = M_VScreen;
++    MainMenu[2].alphaKey = 'v'; MainMenu[2].alttext = NULL;
++    MainDef.numitems++;
++    MainDef.y -= MainDef.numitems > 6 ? 3 : 8;
++  }
+ 
+   link_sel_mode     = LINK_MODE_COOP;
+   link_sel_skill    = sk_medium;
+@@ -6603,3 +6750,9 @@ void M_Init(void)
+ // End of General Routines
+ //
+ /////////////////////////////////////////////////////////////////////////////
++
++/* these screens use every row, so the strips stay where they are */
++dbool M_SetupShown(void)
++{
++  return setup_active;
++}
+diff --git a/src/m_misc.c b/src/m_misc.c
+index 9930560..5ab2a89 100644
+--- a/src/m_misc.c
++++ b/src/m_misc.c
+@@ -197,6 +197,7 @@ extern const char* S_music_files[]; // cournia
+  */
+ int map_point_coordinates;
+ 
++extern int vs_hud, vs_map, vs_floor; // m_menu.c
+ default_t defaults[] =
+ {
+   {"Misc settings",{NULL},{0},UL,UL,def_none,ss_none, NULL, NULL},
+@@ -319,6 +320,9 @@ default_t defaults[] =
+    def_int,ss_gen, NULL, NULL}, // number of audio events simultaneously // killough
+ 
+   {"Video settings",{NULL, NULL},{0, NULL},UL,UL,def_none,ss_none, NULL, NULL},
++  {"vscreen_hud",{&vs_hud, NULL},{1, NULL},0,2, def_int,ss_none, NULL, NULL},
++  {"vscreen_map",{&vs_map, NULL},{1, NULL},0,1, def_int,ss_none, NULL, NULL},
++  {"vscreen_floor",{&vs_floor, NULL},{1, NULL},0,1, def_int,ss_none, NULL, NULL},
+   {"screenblocks",{&screenblocks, NULL},{0, NULL},0,1,  // used to be int 3-11 (now just boolean)
+    def_int,ss_none, NULL, NULL},
+   {"usegamma",{&usegamma, NULL},{0, NULL},0,4, //jff 3/6/98 fix erroneous upper limit in range
+diff --git a/src/r_bsp.c b/src/r_bsp.c
+index 9964e2d..bc88b5d 100644
+--- a/src/r_bsp.c
++++ b/src/r_bsp.c
+@@ -542,6 +542,10 @@ static void R_AddPolyLines(polyobj_t *poly)
+ /* how far 3D floors have moved frontsector's planes together */
+ fixed_t r_slab_floor, r_slab_ceil;
+ 
++/* for the floor of the map panel, am_map.c: what has been in view */
++unsigned char *sector_seen;
++int            sector_seen_count;
++
+ static void R_Subsector(int num)
+ {
+   int         count;
+@@ -558,6 +562,8 @@ static void R_Subsector(int num)
+    * the 3D-floor override below, and a pointer difference against that
+    * stack copy indexes wildly out of the per-sector tables. */
+   r_real_secnum = (int)(sub->sector - sectors);
++  if (r_real_secnum < sector_seen_count)
++    sector_seen[r_real_secnum] = 1;
+   count = sub->numlines;
+   line = &segs[sub->firstline];
+ 

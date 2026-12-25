@@ -19,7 +19,8 @@ What is in here:
 |---|---|
 | Cabinet | Arcade1Up PAC-MAN Partycade, **model 8223** (board GBX70-V01, Rockchip RK3032, 128 MB RAM). Other models are untested |
 | Starting programs from a USB stick at power-on | Works on the real cabinet |
-| DOOM and the loader | Tested on a PC only, in an emulated copy of the cabinet's system. **Speed, sound and feel on the real cabinet are not confirmed yet** |
+| DOOM and the loader | Run on the real cabinet, started from a homemade menu: about 56 frames/s on average, on a panel that shows about 59 |
+| The standalone folder below | Tested on a PC only, in an emulated copy of the cabinet's system. **Not started on the real cabinet yet** |
 
 ## Quick start
 
@@ -63,7 +64,7 @@ Leaving takes you back to the list, or to the cabinet's own menu if there is onl
 
 ## The map
 
-The space below the picture always shows the map. You stay in the middle and ahead is up. It shows only what you have seen, like the original automap.
+The space below the picture always shows the map. You stay in the middle and ahead is up. It shows only what you have seen, like the original automap. The floors are the game's own, seen from above; around them is dark rock.
 
 ## Build
 
@@ -76,6 +77,26 @@ ROOTFS=/path/to/rootfs ./build.sh
 
 `ROOTFS` is the unpacked root file system of your own cabinet; the programs are linked against its libraries (glibc 2.29, SDL 2.0.7). [docs/cabinet.md](docs/cabinet.md) shows how to get it. The result is in `build/usb`.
 
+## Vertical Screen menu
+
+The main menu has one more entry, **Vertical Screen**:
+
+| Item | Choices |
+|---|---|
+| HUD | High: above the game. Mid: under the game. Low: under the map |
+| Map | On, off |
+| Map Floor | On: the map shows the floors as seen from above, and dark rock around them. Off: lines on black |
+
+The settings are kept when you close the menu.
+
+Drawing the floors takes time, so the loader has the map drawn every other frame. Run it with `DOOM_MAPHALF=0` to draw it every frame.
+
+| On the cabinet, one run of 35 s each | Average frames/s | Worst second |
+|---|---|---|
+| Map Floor on (default) | 56.5 | 52 |
+| Map Floor on, `DOOM_MAPHALF=0` | 55.9 | 47 |
+| Map Floor off, `DOOM_MAPHALF=0` | 56.5 | 53 |
+
 ## Using only the engine
 
 `build/prboom_libretro.so` also works in other libretro front ends for the same kind of machine. The additions are off by default:
@@ -85,6 +106,7 @@ ROOTFS=/path/to/rootfs ./build.sh
 | `prboom-two_buttons` | The layout above. 1 = B, 2 = A, 1P = SELECT, 2P = START |
 | `prboom-turn_speed` | How fast the stick turns, in percent. The loader sets 150 |
 | `prboom-map_panel` | The map panel. The picture grows from 320×200 to 320×340 |
+| `prboom-map_half_rate` | Draws the map panel every other frame, for slow machines. The loader turns it on |
 
 `tests/host.c` presses buttons at fixed frames and saves pictures; `tests/buttons.txt` is a script that goes through the buttons.
 
