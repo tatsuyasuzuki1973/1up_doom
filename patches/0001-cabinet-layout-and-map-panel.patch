@@ -1,5 +1,5 @@
 diff --git a/libretro/libretro.c b/libretro/libretro.c
-index 558d672..6b9b588 100644
+index 558d672..48ee46c 100644
 --- a/libretro/libretro.c
 +++ b/libretro/libretro.c
 @@ -70,6 +70,7 @@ static int hw_scale_option = 1;
@@ -10,11 +10,12 @@ index 558d672..6b9b588 100644
  #include "libretro_link.h"
  
  /* Don't include file_stream_transforms.h but instead
-@@ -182,6 +183,21 @@ retro_audio_sample_batch_t audio_batch_cb;
+@@ -182,6 +183,22 @@ retro_audio_sample_batch_t audio_batch_cb;
  retro_audio_sample_batch_float_t audio_batch_cb_float = NULL;
  int use_float_output = 0;
  static retro_environment_t environ_cb;
 +static bool two_buttons = false; /* prboom-two_buttons */
++extern int turn_percent;         /* prboom-turn_speed, g_game.c */
 +
 +/* prboom-map_panel: rows added under the picture for an always-on map, and
 + * the map units its width spans. */
@@ -32,7 +33,7 @@ index 558d672..6b9b588 100644
  static retro_input_poll_t input_poll_cb;
  static retro_input_state_t input_state_cb;
  
-@@ -1154,7 +1170,7 @@ void retro_get_system_av_info(struct retro_system_av_info *info)
+@@ -1154,7 +1171,7 @@ void retro_get_system_av_info(struct retro_system_av_info *info)
    }
    info->timing.sample_rate    = (double)audio_sample_rate;
    info->geometry.base_width   = SCREENWIDTH;
@@ -41,7 +42,7 @@ index 558d672..6b9b588 100644
    /* Report the geometry we actually render, not the compile-time ceiling.
     * Frontends size their video path from the cap and nothing else:
     * RetroArch takes next_pow2(MAX(max_width, max_height)) / 256 as its GL
-@@ -1168,7 +1184,7 @@ void retro_get_system_av_info(struct retro_system_av_info *info)
+@@ -1168,7 +1185,7 @@ void retro_get_system_av_info(struct retro_system_av_info *info)
     * The aspect selector can widen SCREENWIDTH past this cap at runtime;
     * I_ApplyAspectRatio renegotiates via SET_SYSTEM_AV_INFO when it does. */
    info->geometry.max_width    = SCREENWIDTH;
@@ -50,7 +51,7 @@ index 558d672..6b9b588 100644
    if (HW_Renderer() != HW_R_SOFTWARE)
    {
      /* a hardware frame is the software size times the scale */
-@@ -1178,7 +1194,7 @@ void retro_get_system_av_info(struct retro_system_av_info *info)
+@@ -1178,7 +1195,7 @@ void retro_get_system_av_info(struct retro_system_av_info *info)
      info->geometry.max_height  *= hw_scale_option;
    }
    advertised_max_width        = SCREENWIDTH;
@@ -59,7 +60,7 @@ index 558d672..6b9b588 100644
    switch (render_aspect)
    {
      case 1:  info->geometry.aspect_ratio = 16.0 / 9.0;  break;
-@@ -1187,6 +1203,8 @@ void retro_get_system_av_info(struct retro_system_av_info *info)
+@@ -1187,6 +1204,8 @@ void retro_get_system_av_info(struct retro_system_av_info *info)
      case 4:  info->geometry.aspect_ratio = 64.0 / 27.0; break;
      default: info->geometry.aspect_ratio = 4.0 / 3.0;   break;
    }
@@ -68,7 +69,7 @@ index 558d672..6b9b588 100644
  }
  
  
-@@ -2010,6 +2028,19 @@ static void update_variables(bool startup)
+@@ -2010,6 +2029,32 @@ static void update_variables(bool startup)
           mouse_on = false;
     }
  
@@ -85,10 +86,23 @@ index 558d672..6b9b588 100644
 +   if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value)
 +      two_buttons = !strcmp(var.value, "enabled");
 +
++   var.key = "prboom-turn_speed";
++   var.value = NULL;
++   if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value)
++   {
++      int percent = atoi(var.value);
++      if (percent >= 50 && percent <= 300 && percent != turn_percent)
++      {
++         turn_percent = percent;
++         if (tic_vars.fps > 0)
++            G_ScaleMovementToFramerate();
++      }
++   }
++
     var.key = "prboom-wall_decals";
     var.value = NULL;
     if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value)
-@@ -3151,7 +3182,8 @@ bool retro_load_game(const struct retro_game_info *info)
+@@ -3151,7 +3196,8 @@ bool retro_load_game(const struct retro_game_info *info)
      * settled.  Sizing this at MAX_SCREENWIDTH*MAX_SCREENHEIGHT instead
      * would charge every session for a resolution it did not pick: 16MB
      * at 32bpp to hold a 320x200 frame that needs 273KB. */
@@ -98,7 +112,7 @@ index 558d672..6b9b588 100644
     if (!screen_buf)
        goto failed;
  
-@@ -4515,6 +4547,114 @@ static bool synthetic_pwm(int amplitude, int* modulation_state)
+@@ -4515,6 +4561,115 @@ static bool synthetic_pwm(int amplitude, int* modulation_state)
     return true;
  }
  
@@ -109,7 +123,8 @@ index 558d672..6b9b588 100644
 + * edge detection, so the rest of the input path is unchanged.
 + *
 + *   first                  fire
-+ *   second                 use, and left/right strafe while it is held
++ *   left/right             strafe
++ *   second                 use, and left/right turn while it is held
 + *   SELECT, tapped         next weapon
 + *   SELECT + left/right    previous / next weapon
 + *   SELECT + up/down       zoom the map panel in / out
@@ -181,7 +196,7 @@ index 558d672..6b9b588 100644
 +   if (raw & JOYBIT(B))
 +      out |= JOYBIT(X);
 +
-+   /* the engine uses once per press, so holding it to strafe is harmless */
++   /* the engine uses once per press, so holding it to turn is harmless */
 +   if (raw & JOYBIT(A))
 +      out |= JOYBIT(A);
 +   if (tap_button(&select, (raw & JOYBIT(SELECT)) != 0, (raw & stick) != 0))
@@ -199,7 +214,7 @@ index 558d672..6b9b588 100644
 +      if ((raw & JOYBIT(DOWN)) && map_span < MAP_SPAN_MAX)
 +         map_span += map_span / 40;
 +   }
-+   else if (raw & JOYBIT(A))
++   else if (!(raw & JOYBIT(A)))
 +   {
 +      out &= ~sides;
 +      if (raw & JOYBIT(LEFT))
@@ -213,7 +228,7 @@ index 558d672..6b9b588 100644
  static void process_gamepad_buttons(int16_t ret, unsigned num_buttons, action_lut_t action_lut[])
  {
     unsigned i;
-@@ -4703,6 +4843,8 @@ process_input(void)
+@@ -4703,6 +4858,8 @@ process_input(void)
              extern dbool heretic, hexen;
              gamepad_layout_t *gp = hexen   ? &gp_hexen_classic :
                                     heretic ? &gp_heretic_classic : &gp_classic;
@@ -222,7 +237,7 @@ index 558d672..6b9b588 100644
              process_gamepad_buttons(ret, gp->num_buttons, gp->action_lut);
           }
  			break;
-@@ -5072,7 +5214,13 @@ void I_FinishUpdate (void)
+@@ -5072,7 +5229,13 @@ void I_FinishUpdate (void)
      * here, so it holds this frame the moment it is presented and
      * a melt starting next frame needs no snapshot at all. */
     wipe_src_valid = 1;
@@ -237,7 +252,7 @@ index 558d672..6b9b588 100644
  }
  
  void I_SetPalette(int pal) { }
-@@ -5187,7 +5335,7 @@ static void I_ApplyAspectRatio(void)
+@@ -5187,7 +5350,7 @@ static void I_ApplyAspectRatio(void)
            * driver reinit. */
           struct retro_game_geometry geom;
           geom.base_width   = SCREENWIDTH;
@@ -246,7 +261,7 @@ index 558d672..6b9b588 100644
           geom.max_width    = advertised_max_width;
           geom.max_height   = advertised_max_height;
           switch (render_aspect)
-@@ -5224,7 +5372,8 @@ dbool   I_StartDisplay(void)
+@@ -5224,7 +5387,8 @@ dbool   I_StartDisplay(void)
     direct_fb_data  = NULL;
     direct_fb_pitch = 0;
  
@@ -257,10 +272,10 @@ index 558d672..6b9b588 100644
        fb.data         = NULL;
        fb.width        = SCREENWIDTH;
 diff --git a/libretro/libretro_core_options.h b/libretro/libretro_core_options.h
-index fce4e9e..e67c303 100644
+index fce4e9e..2fc3fe1 100644
 --- a/libretro/libretro_core_options.h
 +++ b/libretro/libretro_core_options.h
-@@ -169,6 +169,34 @@ struct retro_core_option_v2_definition option_defs_us[] = {
+@@ -169,6 +169,52 @@ struct retro_core_option_v2_definition option_defs_us[] = {
        },
        "2x"
     },
@@ -282,7 +297,7 @@ index fce4e9e..e67c303 100644
 +      "prboom-two_buttons",
 +      "Two-Button Layout",
 +      NULL,
-+      "For cabinets with a stick and two buttons. First button (B): fire. Second button (A): opens doors, and left and right strafe while it is held. SELECT: tapped, next weapon; held, left and right change weapon and up and down zoom the map panel. START: menu. Applies to the classic gamepad layout.",
++      "For cabinets with a stick and two buttons. Left and right strafe. First button (B): fire. Second button (A): opens doors, and left and right turn while it is held. SELECT: tapped, next weapon; held, left and right change weapon and up and down zoom the map panel. START: menu. Applies to the classic gamepad layout.",
 +      NULL,
 +      NULL,
 +      {
@@ -291,6 +306,24 @@ index fce4e9e..e67c303 100644
 +         { NULL, NULL },
 +      },
 +      "disabled"
++   },
++   {
++      "prboom-turn_speed",
++      "Turning Speed",
++      NULL,
++      "How fast the stick or the direction keys turn, in percent. Does not affect the mouse.",
++      NULL,
++      NULL,
++      {
++         { "75",  NULL },
++         { "100", NULL },
++         { "125", NULL },
++         { "150", NULL },
++         { "175", NULL },
++         { "200", NULL },
++         { NULL, NULL },
++      },
++      "100"
 +   },
     {
        "prboom-mouse_on",
@@ -420,6 +453,27 @@ index 297bda9..e45bc70 100644
  // Called to force the automap to quit
  // if the level is completed while it is up.
  void AM_Stop (void);
+diff --git a/src/g_game.c b/src/g_game.c
+index 279f6d9..d5714e8 100644
+--- a/src/g_game.c
++++ b/src/g_game.c
+@@ -2938,11 +2938,13 @@ void G_SetFastParms(int fast_pending)
+ // Since input is read on each frame, the speed of
+ // turns needs to be scaled. This is called whenever
+ // the framerate changes.
++int turn_percent = 100; /* how fast the stick turns */
++
+ void G_ScaleMovementToFramerate (void)
+ {
+-  angleturn[0] = (320  * TICRATE) / tic_vars.fps;
+-  angleturn[1] = (640 * TICRATE) / tic_vars.fps;
+-  angleturn[2] = (160  * TICRATE) / tic_vars.fps;
++  angleturn[0] = (320  * TICRATE * turn_percent / 100) / tic_vars.fps;
++  angleturn[1] = (640 * TICRATE * turn_percent / 100) / tic_vars.fps;
++  angleturn[2] = (160  * TICRATE * turn_percent / 100) / tic_vars.fps;
+ }
+ 
+ //
 diff --git a/src/m_menu.c b/src/m_menu.c
 index 63c6a9f..cafd783 100644
 --- a/src/m_menu.c

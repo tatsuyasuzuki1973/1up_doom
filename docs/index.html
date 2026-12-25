@@ -166,10 +166,10 @@ const $=(s,r=document)=>r.querySelector(s),$$=(s,r=document)=>[...r.querySelecto
  ['1UP','DOOM'].forEach((w,r)=>{let X=0;for(const c of w){g[c].forEach((l,y)=>[...l].forEach((v,x)=>{if(+v)s+=`<rect x="${X+x}" y="${r*6+y}" width="1.02" height="1.02" fill="${r?'#cf4a3c':'#f2b58d'}"/>`}));X+=g[c][0].length+1}});
  $('#pix').setAttribute('viewBox','0 0 17 11');$('#pix').innerHTML=s}
 /* controls */
-const moves=[['V','Move','Stick up, down'],['H','Turn','Stick left, right'],['1','Fire','1'],['2','Open doors','2'],['2 H','Strafe','Hold 2 + left, right'],['2 H 1','Strafe and fire','Hold 2 + left, right + 1'],['1P','Next weapon','Tap 1P'],['1P V','Zoom the map','Hold 1P + up, down'],['2P','Menu','2P']];
+const moves=[['V','Move','Stick up, down'],['H','Strafe','Stick left, right'],['1','Fire','1'],['2','Open doors','2'],['2 H','Turn','Hold 2 + left, right'],['2 H 1','Turn and fire','Hold 2 + left, right + 1'],['1P','Next weapon','Tap 1P'],['1P V','Zoom the map','Hold 1P + up, down'],['2P','Menu','2P']];
 $('#moves').innerHTML=moves.map(m=>`<li><button><b>${m[1]}</b><span>${m[2]}</span></button></li>`).join('');
 function show(i){const k=moves[i][0].split(' ');$('#panel').classList.add('sel');$$('#panel .k').forEach(e=>e.classList.toggle('on',e.dataset.k.split(' ').some(x=>k.includes(x))));$$('#moves button').forEach((b,j)=>b.setAttribute('aria-pressed',i===j))}
-$$('#moves button').forEach((b,i)=>{b.onclick=()=>show(i);b.onmouseenter=()=>show(i)});show(4);
+$$('#moves button').forEach((b,i)=>{b.onclick=()=>show(i);b.onmouseenter=()=>show(i)});show(1);
 /* chips */
 const chips=[['#ff6b57',[39.1,44.2,17.1,12.4],'soc','Rockchip RK3032','The brain: two Cortex-A7 cores at about 1 GHz and a Mali-400 GPU.'],['#ffac30',[24,47,11.8,6.6],'flash','Winbond W25N01GV','128 MB of flash. It holds Linux and the stock games; the setup rewrites a part of it.'],['#62d087',[43.5,59.4,12.3,13.7],'ram','RAM','128 MB. The marking cannot be read in the photo.'],['#5cb4ff',[31.4,19.3,13.8,10.1],'lcd','Novatek NT68…','Probably the display controller. The rest of the number is not readable.'],['#cf94ff',[53.1,19.9,6.8,4.4],'rom','25Q80','A small 1 MB flash, possibly for the NT68 next to it.']];
 $('#pcb').insertAdjacentHTML('beforeend',chips.map((c,i)=>`<button class="spot" aria-label="${i+1}" style="--c:${c[0]};left:${c[1][0]}%;top:${c[1][1]}%;width:${c[1][2]}%;height:${c[1][3]}%"><span>${i+1}</span></button>`).join(''));

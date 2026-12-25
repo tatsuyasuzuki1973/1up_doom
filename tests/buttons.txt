@@ -6,11 +6,11 @@
 240 246 b
 330 shot
 # turn right
+335 365 a
 340 360 right
 362 shot
 380 400 left
 # strafe right while firing
-420 480 a
 425 470 right
 440 460 b
 419 shot

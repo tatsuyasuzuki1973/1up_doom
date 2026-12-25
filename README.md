@@ -48,10 +48,10 @@ With one WAD the game starts straight away. With more you choose from a list. If
 | Input | In the game | In menus |
 |---|---|---|
 | Up, down | Move | Choose |
-| Left, right | Turn | Change a value |
+| Left, right | Strafe | Change a value |
 | 1 | Fire | Confirm |
 | 2 | Open doors, use switches | Back, close |
-| Hold 2 + left, right | Strafe. You can fire at the same time | |
+| Hold 2 + left, right | Turn. You can fire at the same time | |
 | Tap 1P | Next weapon | |
 | Hold 1P + left, right | Previous, next weapon | |
 | Hold 1P + up, down | Zoom the map | |
@@ -83,6 +83,7 @@ ROOTFS=/path/to/rootfs ./build.sh
 | Core option | What it does |
 |---|---|
 | `prboom-two_buttons` | The layout above. 1 = B, 2 = A, 1P = SELECT, 2P = START |
+| `prboom-turn_speed` | How fast the stick turns, in percent. The loader sets 150 |
 | `prboom-map_panel` | The map panel. The picture grows from 320×200 to 320×340 |
 
 `tests/host.c` presses buttons at fixed frames and saves pictures; `tests/buttons.txt` is a script that goes through the buttons.

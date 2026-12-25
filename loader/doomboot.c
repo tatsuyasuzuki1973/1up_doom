@@ -13,6 +13,16 @@
  *   DOOM_INPUT   input device (default: the one called uart-keys)
  *   DOOM_SHOT    prefix; saves the screen as BMP every DOOM_EVERY frames
  *
+ * How the picture gets to the screen, for comparing:
+ *   DOOM_VSYNC=0   set the mode for every frame, as SDL 2.0.7 does by default,
+ *                  instead of queueing page flips
+ *   DOOM_565=0     let SDL turn the 16-bit picture into 32 bits
+ *   DOOM_TEX=1     one texture instead of three in turn (2 also works)
+ *   DOOM_THREAD=1  draw on a thread of its own, so that the game never waits
+ *                  for the panel; not tried on a cabinet yet
+ *   DOOM_PROF=1    on leaving, print where the time of a frame went, how many
+ *                  frames the display really switched to, and what failed
+ *
  * A menu system that starts doomboot can add its own status line below the
  * picture: build with -DSTATUS_LINE='"file"', where the file has
  *   bool status_on(void)               false: behave as if standalone
@@ -32,6 +42,8 @@
 #include <strings.h>
 #include <unistd.h>
 #include <linux/input.h>
+#include <sys/ioctl.h>
+#include <drm/drm.h>
 #include <SDL2/SDL.h>
 #include "libretro.h"
 
@@ -41,18 +53,23 @@
 
 static const char *options[][2] = {
    { "prboom-two_buttons", "enabled" },
+   { "prboom-turn_speed",  "150" },
    { "prboom-map_panel",   "enabled" },
    { "prboom-mmap_wads",   "enabled" },   /* 128 MB of RAM: page the WAD in */
    { NULL, NULL }
 };
 
 static SDL_Renderer *ren;
-static SDL_Texture  *tex;
-static unsigned tex_w, tex_h;
+static SDL_Window   *win;
+static SDL_Texture  *tex[3];
+static unsigned tex_w, tex_h, tex_count = 3, tex_at;
+static bool direct565 = true, threaded, profiling;
+static int picture_level = 255;   /* brightness; a status line may lower it */
 static float aspect;
 static SDL_AudioDeviceID speaker;
 static bool playing, quit_game;
 static unsigned rate, queue_low, queue_high;
+static SDL_atomic_t shown;
 static const char *save_dir;
 static int input_fd = -1;
 
@@ -207,6 +224,122 @@ static void status_line(double fps) { (void)fps; }
 #endif
 static double full_speed = 60.0;
 
+/* ---- where the time goes (DOOM_PROF) ---- */
+enum { T_CORE, T_COPY, T_SOUND, T_UPLOAD, T_DRAW, T_STATUS, T_PRESENT, T_IDLE, T_COUNT };
+static struct { Uint64 sum, max; unsigned n; } spent[T_COUNT];   /* each has one writer thread */
+static unsigned runs, held_back;
+static Uint64 inside_run;   /* drawing done within the core's run */
+
+static Uint64 clock_now(void) { return profiling ? SDL_GetPerformanceCounter() : 0; }
+static Uint64 clock_add(int what, Uint64 since)
+{
+   Uint64 now, t;
+   if (!profiling)
+      return 0;
+   now = SDL_GetPerformanceCounter();
+   t   = now - since;
+   spent[what].sum += t;
+   spent[what].n++;
+   if (t > spent[what].max)
+      spent[what].max = t;
+   return now;
+}
+
+/* Did it get out?  Errors are counted always, the rest with DOOM_PROF. */
+static unsigned upload_failures, swap_failures, gl_errors, looks, looks_changed;
+static int drm_fd = -1;
+static unsigned drm_crtc, drm_buffer, flips;
+static unsigned (*gl_error)(void);
+
+/* The buffer the display controller has been given: 0 = cannot tell */
+static unsigned shown_buffer(void)
+{
+   struct drm_mode_crtc c;
+   memset(&c, 0, sizeof c);
+   c.crtc_id = drm_crtc;
+   return drm_fd >= 0 && !ioctl(drm_fd, DRM_IOCTL_MODE_GETCRTC, &c) && c.mode_valid ? c.fb_id : 0;
+}
+
+static void open_display(void)
+{
+   struct drm_mode_card_res res;
+   unsigned ids[8];
+   int i;
+   if (!profiling || (drm_fd = open("/dev/dri/card0", O_RDWR | O_CLOEXEC)) < 0)
+      return;
+   memset(&res, 0, sizeof res);
+   res.crtc_id_ptr = (uintptr_t)ids;
+   res.count_crtcs = 8;
+   if (!ioctl(drm_fd, DRM_IOCTL_MODE_GETRESOURCES, &res))
+      for (i = 0; i < 8 && i < (int)res.count_crtcs; i++)
+      {
+         drm_crtc = ids[i];
+         if ((drm_buffer = shown_buffer()))
+            return;
+      }
+   close(drm_fd);
+   drm_fd = -1;
+}
+
+/* Once a second, a patch out of the middle of the finished picture */
+static void look(void)
+{
+   static Uint32 last;
+   static unsigned before;
+   Uint32 now = SDL_GetTicks();
+   SDL_Rect r = { 240, 360, 32, 32 };
+   Uint32 px[32 * 32];
+   unsigned sum = 0, i;
+   if (now - last < 1000)
+      return;
+   last = now;
+   memset(px, 0, sizeof px);
+   if (SDL_RenderReadPixels(ren, &r, SDL_PIXELFORMAT_ARGB8888, px, 32 * 4))
+      return;
+   for (i = 0; i < 32 * 32; i++)
+      sum = sum * 31 + (px[i] & 0xffffff);
+   looks++;
+   if (sum && sum != before)
+      looks_changed++;
+   before = sum;
+}
+
+static void swap(void)
+{
+   unsigned b;
+   if (profiling)
+   {
+      look();
+      if (gl_error)
+         while (gl_error() && ++gl_errors < 100000)
+            ;
+   }
+   SDL_ClearError();
+   SDL_RenderPresent(ren);
+   if (*SDL_GetError() && !swap_failures++)
+      fprintf(stderr, "showing a frame failed: %s\n", SDL_GetError());
+   if (profiling && (b = shown_buffer()) && b != drm_buffer)
+   {
+      drm_buffer = b;
+      flips++;
+   }
+}
+
+static void print_times(void)
+{
+   static const char *const names[T_COUNT] = { "core", "copy", "sound-wait", "upload", "draw", "status", "present", "idle" };
+   double ms = 1000.0 / SDL_GetPerformanceFrequency();
+   int i;
+   fprintf(stderr, "times: vsync %s, 565 %d, textures %u, thread %d | runs %u, shown %u, held back %u | average/longest ms:",
+         SDL_GetHint(SDL_HINT_RENDER_VSYNC) ? SDL_GetHint(SDL_HINT_RENDER_VSYNC) : "0", direct565, tex_count, threaded,
+         runs, spent[T_PRESENT].n, held_back);
+   for (i = 0; i < T_COUNT; i++)
+      if (spent[i].n)
+         fprintf(stderr, " %s %.2f/%.1f", names[i], spent[i].sum * ms / spent[i].n, spent[i].max * ms);
+   fprintf(stderr, "\nout: switched to %d of %u frames, picture changed in %u of %u looks | failed: upload %u, swap %u, GL errors %u\n",
+         drm_fd < 0 ? -1 : (int)flips, spent[T_PRESENT].n, looks_changed, looks, upload_failures, swap_failures, gl_errors);
+}
+
 static void present(void)
 {
    static unsigned frame;
@@ -214,8 +347,11 @@ static void present(void)
    int every = getenv("DOOM_EVERY") ? atoi(getenv("DOOM_EVERY")) : 60;
    int i;
 
+   Uint64 t = clock_now();
+
    if (status_on())
       status_line(full_speed);
+   t = clock_add(T_STATUS, t);
    if (volume_shown && SDL_GetTicks() - volume_shown < 1500)
       for (i = 0; i < 15; i++)
       {
@@ -232,7 +368,8 @@ static void present(void)
       SDL_FreeSurface(s);
    }
    frame++;
-   SDL_RenderPresent(ren);
+   swap();
+   clock_add(T_PRESENT, t);
 }
 
 static void clear(void)
@@ -362,31 +499,82 @@ static bool core_env(unsigned cmd, void *data)
    return false;
 }
 
-static void core_video(const void *data, unsigned w, unsigned h, size_t pitch)
+/* SDL 2.0.7 has no 16-bit textures on OpenGL ES and converts every pixel on
+ * the CPU.  Give the texture 16-bit storage and fill it ourselves. */
+static void (*gl_image)(unsigned, int, int, int, int, int, unsigned, unsigned, const void *);
+static void (*gl_subimage)(unsigned, int, int, int, int, int, unsigned, unsigned, const void *);
+static void (*gl_store)(unsigned, int);
+
+static bool make_565(SDL_Texture *t, unsigned w, unsigned h)
 {
-   static int skipped;
+   bool ok;
+   int i;
+   if (!t)
+      return false;
+   gl_image    = (__typeof__(gl_image))SDL_GL_GetProcAddress("glTexImage2D");
+   gl_subimage = (__typeof__(gl_subimage))SDL_GL_GetProcAddress("glTexSubImage2D");
+   gl_store    = (__typeof__(gl_store))SDL_GL_GetProcAddress("glPixelStorei");
+   gl_error    = (__typeof__(gl_error))SDL_GL_GetProcAddress("glGetError");
+   if (!gl_image || !gl_subimage || !gl_store || !gl_error || SDL_GL_BindTexture(t, NULL, NULL) < 0)
+      return false;
+   for (i = 0; i < 8 && gl_error(); i++)
+      ;
+   gl_image(0x0DE1, 0, 0x1907, w, h, 0, 0x1907, 0x8363, NULL);   /* 2D, RGB, 5_6_5 */
+   ok = gl_error() == 0;
+   SDL_GL_UnbindTexture(t);
+   return ok;
+}
+
+static void make_textures(unsigned w, unsigned h)
+{
+   unsigned i;
+   for (;;)
+   {
+      bool ok = true;
+      for (i = 0; i < tex_count; i++)
+      {
+         if (tex[i])
+            SDL_DestroyTexture(tex[i]);
+         tex[i] = direct565 ? SDL_CreateTexture(ren, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STATIC, w, h)
+                            : SDL_CreateTexture(ren, SDL_PIXELFORMAT_RGB565, SDL_TEXTUREACCESS_STREAMING, w, h);
+         if (direct565 && !make_565(tex[i], w, h))
+            ok = false;
+         if (tex[i])
+            SDL_SetTextureBlendMode(tex[i], SDL_BLENDMODE_NONE);
+      }
+      if (ok)
+         break;
+      fprintf(stderr, "no 16-bit textures, SDL converts\n");
+      direct565 = false;
+   }
+   tex_w = w;
+   tex_h = h;
+}
+
+/* pixels: rows of w, without gaps */
+static void show(const uint16_t *pixels, unsigned w, unsigned h)
+{
    SDL_Rect d;
-   /* The panel is a little slower than 60 Hz and showing a frame waits for
-    * it: when sound is about to run out, skip a frame, never more than two
-    * in a row, and catch up. */
-   if (speaker && playing && SDL_GetQueuedAudioSize(speaker) < queue_low && skipped < 2)
-   {
-      skipped++;
+   Uint64 t = clock_now();
+   if (!tex[0] || w != tex_w || h != tex_h)
+      make_textures(w, h);
+   tex_at = (tex_at + 1) % tex_count;
+   if (!tex[tex_at])
       return;
-   }
-   skipped = 0;
-   if (data && (!tex || w != tex_w || h != tex_h))
+   if (!direct565)
    {
-      if (tex)
-         SDL_DestroyTexture(tex);
-      tex   = SDL_CreateTexture(ren, SDL_PIXELFORMAT_RGB565, SDL_TEXTUREACCESS_STREAMING, w, h);
-      tex_w = w;
-      tex_h = h;
+      if (SDL_UpdateTexture(tex[tex_at], NULL, pixels, w * 2))
+         upload_failures++;
    }
-   if (!tex)
-      return;
-   if (data)
-      SDL_UpdateTexture(tex, NULL, data, (int)pitch);
+   else if (!SDL_GL_BindTexture(tex[tex_at], NULL, NULL))
+   {
+      gl_store(0x0CF5, 1);
+      gl_subimage(0x0DE1, 0, 0, 0, w, h, 0x1907, 0x8363, pixels);
+      SDL_GL_UnbindTexture(tex[tex_at]);
+   }
+   else
+      upload_failures++;
+   t = clock_add(T_UPLOAD, t);
    /* full width, height from the aspect ratio, against the top */
    d.w = 768;
    d.h = (int)(768 / aspect + 0.5f);
@@ -395,8 +583,163 @@ static void core_video(const void *data, unsigned w, unsigned h, size_t pitch)
    d.x = (d.h - d.w) / 2;
    d.y = (768 - d.h) / 2;
    clear();
-   SDL_RenderCopyEx(ren, tex, NULL, &d, 270.0, NULL, SDL_FLIP_NONE);
+   SDL_SetTextureColorMod(tex[tex_at], picture_level, picture_level, picture_level);
+   SDL_RenderCopyEx(ren, tex[tex_at], NULL, &d, 270.0, NULL, SDL_FLIP_NONE);
+   clock_add(T_DRAW, t);
    present();
+   SDL_AtomicAdd(&shown, 1);
+}
+
+/* Three pictures: the core fills one, one is the newest finished, the drawing
+ * thread holds one.  Nobody waits; a picture that comes too soon is replaced. */
+static struct { uint16_t *pixels; unsigned w, h, size; } box[3];
+static int filling, newest = 1, drawing = 2;
+static bool fresh, stop_drawing;
+static SDL_mutex *box_lock;
+static SDL_cond  *box_filled;
+static SDL_Thread *drawer;
+static SDL_GLContext context;
+static int drawer_state;   /* 0 = starting, 1 = has the context, -1 = could not get it */
+
+static void fill(int i, const void *data, unsigned w, unsigned h, size_t pitch)
+{
+   unsigned y;
+   if (box[i].size < w * h * 2)
+   {
+      free(box[i].pixels);
+      box[i].size   = w * h * 2;
+      box[i].pixels = malloc(box[i].size);
+      if (!box[i].pixels)
+         box[i].size = 0;
+   }
+   box[i].w = box[i].size ? w : 0;
+   box[i].h = h;
+   for (y = 0; y < h && box[i].w; y++)
+      memcpy(box[i].pixels + y * w, (const char *)data + y * pitch, w * 2);
+}
+
+static int draw_loop(void *unused)
+{
+   int rc = context ? SDL_GL_MakeCurrent(win, context) : 0;
+   (void)unused;
+   if (rc)
+      fprintf(stderr, "drawing thread: %s\n", SDL_GetError());
+   SDL_LockMutex(box_lock);
+   drawer_state = rc ? -1 : 1;
+   SDL_CondSignal(box_filled);
+   SDL_UnlockMutex(box_lock);
+   if (rc)
+      return 1;
+   for (;;)
+   {
+      Uint64 t = clock_now();
+      int i;
+      SDL_LockMutex(box_lock);
+      while (!fresh && !stop_drawing)
+         SDL_CondWait(box_filled, box_lock);
+      if (stop_drawing)
+         break;
+      i = newest;
+      newest  = drawing;
+      drawing = i;
+      fresh   = false;
+      SDL_UnlockMutex(box_lock);
+      clock_add(T_IDLE, t);
+      if (box[i].w)
+         show(box[i].pixels, box[i].w, box[i].h);
+   }
+   SDL_UnlockMutex(box_lock);
+   if (context)
+      SDL_GL_MakeCurrent(win, NULL);
+   return 0;
+}
+
+/* A GL context belongs to one thread at a time.  The renderer of SDL 2.0.7
+ * remembers the current one in a plain variable, not per thread, so it never
+ * notices that another thread is drawing: hand the context over by hand. */
+static void start_drawer(void)
+{
+   if (!threaded)
+      return;
+   context    = SDL_GL_GetCurrentContext();
+   box_lock   = SDL_CreateMutex();
+   box_filled = SDL_CreateCond();
+   if (context)
+      SDL_GL_MakeCurrent(win, NULL);
+   if (box_lock && box_filled && (drawer = SDL_CreateThread(draw_loop, "draw", NULL)))
+   {
+      SDL_LockMutex(box_lock);
+      while (!drawer_state)
+         SDL_CondWait(box_filled, box_lock);
+      SDL_UnlockMutex(box_lock);
+      if (drawer_state > 0)
+         return;
+      SDL_WaitThread(drawer, NULL);
+      drawer = NULL;
+   }
+   fprintf(stderr, "no drawing thread, drawing in turn\n");
+   threaded = false;
+   if (context)
+      SDL_GL_MakeCurrent(win, context);
+}
+
+static void stop_drawer(void)
+{
+   if (!drawer)
+      return;
+   SDL_LockMutex(box_lock);
+   stop_drawing = true;
+   SDL_CondSignal(box_filled);
+   SDL_UnlockMutex(box_lock);
+   SDL_WaitThread(drawer, NULL);
+   drawer = NULL;
+   if (context)
+      SDL_GL_MakeCurrent(win, context);
+}
+
+static void core_video(const void *data, unsigned w, unsigned h, size_t pitch)
+{
+   static int skipped;
+   Uint64 t = clock_now();
+   int i;
+   if (!data)
+      return;   /* the same picture again */
+   if (drawer)
+   {
+      fill(filling, data, w, h, pitch);
+      SDL_LockMutex(box_lock);
+      if (fresh)
+         held_back++;
+      i = newest;
+      newest  = filling;
+      filling = i;
+      fresh   = true;
+      SDL_CondSignal(box_filled);
+      SDL_UnlockMutex(box_lock);
+      clock_add(T_COPY, t);
+   }
+   /* Without the thread, showing a frame waits for the panel, which is a
+    * little slower than 60 Hz: when sound is about to run out, skip a frame,
+    * never more than two in a row, and catch up. */
+   else if (speaker && playing && SDL_GetQueuedAudioSize(speaker) < queue_low && skipped < 2)
+   {
+      skipped++;
+      held_back++;
+   }
+   else
+   {
+      skipped = 0;
+      if (pitch == w * 2)
+         show(data, w, h);
+      else
+      {
+         fill(0, data, w, h, pitch);
+         if (box[0].w)
+            show(box[0].pixels, w, h);
+      }
+   }
+   if (profiling)
+      inside_run += SDL_GetPerformanceCounter() - t;
 }
 
 static size_t core_audio(const int16_t *samples, size_t frames)
@@ -435,6 +778,7 @@ static int play(void *core, const char *wad)
    struct retro_system_av_info av;
    SDL_AudioSpec want;
    Uint64 tick, next;
+   Uint32 second, total = 0, seconds = 0, worst = 0;
    SYM(retro_set_environment) SYM(retro_set_video_refresh) SYM(retro_set_audio_sample)
    SYM(retro_set_audio_sample_batch) SYM(retro_set_input_poll) SYM(retro_set_input_state)
    SYM(retro_init) SYM(retro_load_game) SYM(retro_get_system_av_info)
@@ -474,9 +818,29 @@ static int play(void *core, const char *wad)
 
    tick = (Uint64)(SDL_GetPerformanceFrequency() / av.timing.fps);
    next = SDL_GetPerformanceCounter();
+   second = SDL_GetTicks();
+   SDL_AtomicSet(&shown, 0);
+   memset(spent, 0, sizeof spent);   /* not the picker's frames */
+   open_display();
+   flips = looks = looks_changed = gl_errors = 0;
+   start_drawer();
    while (!quit_game && !read_input())
    {
+      Uint32 ms;
+      Uint64 t = clock_now();
+      inside_run = 0;
       p_retro_run();
+      runs++;
+      t = clock_add(T_CORE, t + inside_run);   /* its own work only */
+      if ((ms = SDL_GetTicks() - second) >= 1000)
+      {
+         unsigned n = SDL_AtomicSet(&shown, 0), fps = n * 1000 / ms;
+         if (!seconds || fps < worst)
+            worst = fps;
+         total += n;
+         seconds++;
+         second += ms;
+      }
       if (speaker)   /* sound sets the speed */
          while (SDL_GetQueuedAudioSize(speaker) > queue_high && playing)
             SDL_Delay(1);
@@ -486,18 +850,30 @@ static int play(void *core, const char *wad)
          while ((Sint64)(next - SDL_GetPerformanceCounter()) > 0)
             SDL_Delay(1);
       }
+      clock_add(T_SOUND, t);
    }
+   stop_drawer();
    if (speaker)
       SDL_CloseAudioDevice(speaker);
    p_retro_unload_game();
    p_retro_deinit();
+   if (seconds)
+      fprintf(stderr, "shown: %.1f frames/s on average, %u in the worst second, %u s\n", (double)total / seconds, worst, seconds);
+   if (profiling)
+      print_times();
    sync();
    return 0;
 }
 
+static int setting(const char *name, int low, int high, int normal)
+{
+   const char *e = getenv(name);
+   int n = e && *e ? atoi(e) : normal;
+   return n < low || n > high ? normal : n;
+}
+
 int main(int argc, char **argv)
 {
-   SDL_Window *win;
    void *core;
    char *wad;
    bool none;
@@ -509,9 +885,16 @@ int main(int argc, char **argv)
       return 2;
    }
    save_dir = argv[3];
+   SDL_LogSetAllPriority(SDL_LOG_PRIORITY_WARN);   /* SDL has a line for every cabinet button */
+   direct565 = setting("DOOM_565", 0, 1, 1);
+   tex_count = setting("DOOM_TEX", 1, 3, 3);
+   threaded  = setting("DOOM_THREAD", 0, 1, 0);
+   profiling = setting("DOOM_PROF", 0, 1, 0);
+   SDL_SetHint(SDL_HINT_RENDER_VSYNC, setting("DOOM_VSYNC", 0, 1, 1) ? "1" : "0");
    if (SDL_Init(SDL_INIT_VIDEO)
          || !(win = SDL_CreateWindow("DOOM", 0, 0, 1024, 768, SDL_WINDOW_FULLSCREEN_DESKTOP))
-         || !(ren = SDL_CreateRenderer(win, -1, 0)))
+         || (!(ren = SDL_CreateRenderer(win, -1, 0))
+            && (!SDL_SetHint(SDL_HINT_RENDER_VSYNC, "0") || !(ren = SDL_CreateRenderer(win, -1, 0)))))
    {
       fprintf(stderr, "no picture: %s\n", SDL_GetError());
       return 3;
@@ -532,9 +915,7 @@ int main(int argc, char **argv)
    else
       rc = play(core, wad);
 
-   if (tex)
-      SDL_DestroyTexture(tex);
-   SDL_DestroyRenderer(ren);
+   SDL_DestroyRenderer(ren);   /* and its textures */
    SDL_DestroyWindow(win);
    SDL_Quit();
    return rc;
